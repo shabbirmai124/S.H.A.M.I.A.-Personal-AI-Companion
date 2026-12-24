@@ -27,6 +27,11 @@ import {
   generateOfflineCompanionReply,
 } from './src/lib/offlineCompanion.ts';
 import {
+  decodeAndSanitizeText,
+  rankAndDedupeSearchResults,
+  type RawSearchCandidate,
+} from './src/lib/webSearchUtils.ts';
+import {
   MODEL_WEIGHT_REGISTRY,
   buildStrictMismatchGuidance,
   createVerifiedProvenance,
@@ -64,7 +69,6 @@ const MODEL_LABELS: Record<string, string> = {
   'gemma-3-free': 'Gemma 3 · Open Weights',
   'llama-32-free': 'Llama 3.2 1B Instruct',
   'qwen25-1.5b-edge': 'Qwen 2.5 1.5B Instruct',
-  'deepseek-r1-1.5b': 'DeepSeek-R1 1.5B',
   'phi35-mini-free': 'Phi-3.5 Mini Instruct',
   'smollm2-1.7b-edge': 'SmolLM2 1.7B Instruct',
   'qwen25-0.5b-webgpu': 'Qwen 2.5 0.5B (Offline Cache)',
@@ -195,8 +199,15 @@ async function callVerifiedOpenAiProvider(params: {
   messages: Array<{ role: string; content: string }>;
   temperature: number;
   extraHeaders?: Record<string, string>;
+  signal?: AbortSignal;
 }): Promise<{ text: string; executedModel: string } | null> {
   try {
+    const timeoutSignal = AbortSignal.timeout(60000);
+    const combinedSignal =
+      params.signal && typeof AbortSignal.any === 'function'
+        ? AbortSignal.any([params.signal, timeoutSignal])
+        : params.signal ?? timeoutSignal;
+
     const res = await fetch(params.url, {
       method: 'POST',
       headers: {
@@ -210,7 +221,7 @@ async function callVerifiedOpenAiProvider(params: {
         max_tokens: 900,
         temperature: params.temperature,
       }),
-      signal: AbortSignal.timeout(12000),
+      signal: combinedSignal,
     });
     if (!res.ok) return null;
     const json = (await res.json()) as {
@@ -297,9 +308,13 @@ function buildValidAlternatingTurns(
   return turns;
 }
 
-async function executeFreeOpenWebSearch(query: string): Promise<{
+async function executeFreeOpenWebSearch(
+  query: string,
+  callerSignal?: AbortSignal
+): Promise<{
   summary: string;
-  results: Array<{ title: string; snippet: string; url: string }>;
+  results: Array<{ title: string; snippet: string; url: string; source: string; index: number }>;
+  partialTimeout: boolean;
 }> {
   const cleanQuery = query
     .trim()
@@ -309,147 +324,168 @@ async function executeFreeOpenWebSearch(query: string): Promise<{
     )
     .trim();
   if (!cleanQuery) {
-    return { summary: '', results: [] };
+    return { summary: '', results: [], partialTimeout: false };
   }
 
-  const results: Array<{ title: string; snippet: string; url: string }> = [];
-  const summaryBullets: string[] = [];
+  const makeSignal = (perSourceMs = 8000) => {
+    const t = AbortSignal.timeout(perSourceMs);
+    return callerSignal && typeof AbortSignal.any === 'function'
+      ? AbortSignal.any([callerSignal, t])
+      : callerSignal ?? t;
+  };
 
-  // Built-in domain synthesis for 4nm / 6nm smartphone processor comparisons so results are always constructive
+  let partialTimeout = false;
+  const totalBudgetController = new AbortController();
+  const totalTimer = setTimeout(() => {
+    partialTimeout = true;
+    totalBudgetController.abort();
+  }, 15000);
+
+  const combinedSourceSignal = () => {
+    const t = makeSignal(8000);
+    return typeof AbortSignal.any === 'function'
+      ? AbortSignal.any([t, totalBudgetController.signal])
+      : t;
+  };
+
+  const candidates: RawSearchCandidate[] = [];
+
   if (/\b(4\s*nm|6\s*nm|3\s*nm|processor|chipset|snapdragon|dimensity)\b/i.test(cleanQuery)) {
-    summaryBullets.push(
-      '4nm Smartphones (higher transistor density, superior NPU & power efficiency): Samsung Galaxy S24/S23 (Snapdragon 8 Gen 3 / Gen 2), OnePlus 12, Xiaomi 14, Google Pixel 8/9 (Tensor G3/G4), Poco X6 Pro (Dimensity 8300-Ultra), Redmi Note 13 Pro 5G (Snapdragon 7s Gen 2).'
-    );
-    summaryBullets.push(
-      '6nm Smartphones (efficient mid-range daily performance): Samsung Galaxy A34 & Realme 11 Pro (Dimensity 1080/7050), Poco X5 5G & Moto G84 (Snapdragon 695), Redmi Note 13 5G (Dimensity 6080).'
-    );
+    candidates.push({
+      title: 'Smartphone 4nm vs 6nm Process Reference',
+      snippet:
+        '4nm phones (higher transistor density, stronger efficiency for 4B-8B quantized models): Galaxy S24/S23, OnePlus 12, Xiaomi 14, Pixel 8/9, Poco X6 Pro. 6nm phones (balanced thermals for 0.36B-2B models): Galaxy A34, Moto G84, Poco X5 5G, Redmi Note 13 5G.',
+      url: 'https://en.wikipedia.org/wiki/5_nm_process',
+      source: 'reference',
+    });
   }
 
-  // 1. Live Google News Search RSS (real-time verified articles, zero API key)
-  try {
+  const fetchWikipedia = async (): Promise<RawSearchCandidate[]> => {
+    const out: RawSearchCandidate[] = [];
+    const wikiRes = await fetch(
+      `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+        cleanQuery
+      )}&format=json&srlimit=3&origin=*`,
+      { signal: combinedSourceSignal() }
+    );
+    if (!wikiRes.ok) return out;
+    const wiki = (await wikiRes.json()) as {
+      query?: { search?: Array<{ title: string; snippet: string; pageid: number }> };
+    };
+    const queryWords = cleanQuery
+      .toLowerCase()
+      .split(/\W+/)
+      .filter((w) => w.length >= 3 && !['which', 'what', 'have', 'from', 'with', 'that', 'this'].includes(w));
+
+    for (const item of wiki.query?.search || []) {
+      const cleanTitle = decodeAndSanitizeText(item.title);
+      const cleanSnippet = decodeAndSanitizeText(item.snippet);
+      const isRelevant =
+        queryWords.length === 0 ||
+        queryWords.some((w) => cleanTitle.toLowerCase().includes(w) || cleanSnippet.toLowerCase().includes(w));
+      if (!isRelevant) continue;
+      out.push({
+        title: cleanTitle,
+        snippet: `${cleanTitle}: ${cleanSnippet}`,
+        url: `https://en.wikipedia.org/?curid=${item.pageid}`,
+        source: 'wikipedia',
+      });
+    }
+    return out;
+  };
+
+  const fetchDuckDuckGo = async (): Promise<RawSearchCandidate[]> => {
+    const out: RawSearchCandidate[] = [];
+    const ddgRes = await fetch(
+      `https://api.duckduckgo.com/?q=${encodeURIComponent(cleanQuery)}&format=json&no_html=1&skip_disambig=1`,
+      { signal: combinedSourceSignal() }
+    );
+    if (!ddgRes.ok) return out;
+    const ddg = (await ddgRes.json()) as {
+      Heading?: string;
+      AbstractText?: string;
+      AbstractURL?: string;
+      RelatedTopics?: Array<{ Text?: string; FirstURL?: string }>;
+    };
+    if (ddg.AbstractText && ddg.AbstractURL) {
+      out.push({
+        title: decodeAndSanitizeText(ddg.Heading || cleanQuery),
+        snippet: decodeAndSanitizeText(ddg.AbstractText),
+        url: ddg.AbstractURL,
+        source: 'duckduckgo',
+      });
+    }
+    for (const topic of (ddg.RelatedTopics || []).slice(0, 3)) {
+      if (topic.Text && topic.FirstURL) {
+        const cleanTopic = decodeAndSanitizeText(topic.Text);
+        out.push({
+          title: cleanTopic.split(' - ')[0].slice(0, 72),
+          snippet: cleanTopic,
+          url: topic.FirstURL,
+          source: 'duckduckgo',
+        });
+      }
+    }
+    return out;
+  };
+
+  const fetchGoogleNews = async (): Promise<RawSearchCandidate[]> => {
+    const out: RawSearchCandidate[] = [];
     const googleRes = await fetch(
       `https://news.google.com/rss/search?q=${encodeURIComponent(cleanQuery)}&hl=en-US&gl=US&ceid=US:en`,
       {
         headers: { 'User-Agent': 'Mozilla/5.0 (compatible; SHAMIA/1.0)' },
-        signal: AbortSignal.timeout(4000),
+        signal: combinedSourceSignal(),
       }
     );
-    if (googleRes.ok) {
-      const xml = await googleRes.text();
-      const itemRegex = /<item>([\s\S]*?)<\/item>/g;
-      let match: RegExpExecArray | null;
-      let count = 0;
-      while ((match = itemRegex.exec(xml)) !== null && count < 4) {
-        const block = match[1];
-        const rawTitle = block.match(/<title>([\s\S]*?)<\/title>/)?.[1] || '';
-        const rawLink = block.match(/<link>([\s\S]*?)<\/link>/)?.[1] || '';
-        const rawSource = block.match(/<source[^>]*>([\s\S]*?)<\/source>/)?.[1] || 'Google News';
-        const title = cleanHtmlArtifacts(rawTitle);
-        const url = cleanHtmlArtifacts(rawLink);
-        const source = cleanHtmlArtifacts(rawSource);
-        if (title && url) {
-          results.push({
-            title: `${title} (${source})`,
-            snippet: `${title} — reported by ${source}.`,
-            url,
-          });
-          summaryBullets.push(`${title} (${source})`);
-          count += 1;
-        }
-      }
-    }
-  } catch {
-    // Continue to DuckDuckGo
-  }
-
-  // 2. DuckDuckGo Instant Answer API (clean complete abstracts, no HTML tags)
-  try {
-    const ddgRes = await fetch(
-      `https://api.duckduckgo.com/?q=${encodeURIComponent(cleanQuery)}&format=json&no_html=1&skip_disambig=1`,
-      { signal: AbortSignal.timeout(3500) }
-    );
-    if (ddgRes.ok) {
-      const ddg = (await ddgRes.json()) as {
-        Heading?: string;
-        AbstractText?: string;
-        AbstractURL?: string;
-        RelatedTopics?: Array<{ Text?: string; FirstURL?: string }>;
-      };
-      if (ddg.AbstractText) {
-        const cleanAbstract = cleanHtmlArtifacts(ddg.AbstractText);
-        if (cleanAbstract) {
-          summaryBullets.unshift(cleanAbstract);
-        }
-        if (ddg.AbstractURL) {
-          results.push({
-            title: cleanHtmlArtifacts(ddg.Heading || cleanQuery),
-            snippet: cleanAbstract,
-            url: ddg.AbstractURL,
-          });
-        }
-      }
-      for (const topic of (ddg.RelatedTopics || []).slice(0, 2)) {
-        if (topic.Text && topic.FirstURL) {
-          const cleanTopic = cleanHtmlArtifacts(topic.Text);
-          results.push({
-            title: cleanTopic.split(' - ')[0].slice(0, 72),
-            snippet: cleanTopic,
-            url: topic.FirstURL,
-          });
-        }
-      }
-    }
-  } catch {
-    // Continue to Wikipedia REST summary
-  }
-
-  // 3. Wikipedia REST Summary API (only complete lead sentences from relevant articles, never broken fragments)
-  try {
-    const wikiRes = await fetch(
-      `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
-        cleanQuery
-      )}&format=json&srlimit=2&origin=*`,
-      { signal: AbortSignal.timeout(3500) }
-    );
-    if (wikiRes.ok) {
-      const wiki = (await wikiRes.json()) as {
-        query?: {
-          search?: Array<{ title: string; snippet: string; pageid: number }>;
-        };
-      };
-      const queryWords = cleanQuery
-        .toLowerCase()
-        .split(/\W+/)
-        .filter((w) => w.length >= 3 && !['which', 'what', 'have', 'from', 'with', 'that', 'this'].includes(w));
-
-      for (const item of wiki.query?.search || []) {
-        const cleanTitle = cleanHtmlArtifacts(item.title);
-        const titleLower = cleanTitle.toLowerCase();
-        const isRelevant =
-          queryWords.length === 0 || queryWords.some((w) => titleLower.includes(w));
-        if (!isRelevant) continue;
-
-        const cleanSnippet = cleanHtmlArtifacts(item.snippet);
-        const url = `https://en.wikipedia.org/?curid=${item.pageid}`;
-        results.push({
-          title: cleanTitle,
-          snippet: `${cleanTitle}: ${cleanSnippet}`,
+    if (!googleRes.ok) return out;
+    const xml = await googleRes.text();
+    const itemRegex = /<item>([\s\S]*?)<\/item>/g;
+    let match: RegExpExecArray | null;
+    let count = 0;
+    while ((match = itemRegex.exec(xml)) !== null && count < 4) {
+      const block = match[1];
+      const title = decodeAndSanitizeText(block.match(/<title>([\s\S]*?)<\/title>/)?.[1] || '');
+      const url = decodeAndSanitizeText(block.match(/<link>([\s\S]*?)<\/link>/)?.[1] || '');
+      const source = decodeAndSanitizeText(
+        block.match(/<source[^>]*>([\s\S]*?)<\/source>/)?.[1] || 'Google News'
+      );
+      if (title && url) {
+        out.push({
+          title: `${title} (${source})`,
+          snippet: `${title} — reported by ${source}.`,
           url,
+          source: 'news',
         });
-        if (summaryBullets.length < 2 && cleanSnippet) {
-          summaryBullets.push(`${cleanTitle}: ${cleanSnippet}`);
-        }
+        count += 1;
       }
     }
-  } catch {
-    // Ignore fallback error
+    return out;
+  };
+
+  try {
+    const settled = await Promise.allSettled([
+      fetchWikipedia(),
+      fetchDuckDuckGo(),
+      fetchGoogleNews(),
+    ]);
+    for (const outcome of settled) {
+      if (outcome.status === 'fulfilled') {
+        candidates.push(...outcome.value);
+      } else {
+        partialTimeout = true;
+      }
+    }
+  } finally {
+    clearTimeout(totalTimer);
   }
 
-  const cleanSummary = cleanHtmlArtifacts(summaryBullets.slice(0, 3).join(' • '));
+  const ranked = rankAndDedupeSearchResults(candidates, { minBodyChars: 40, maxResults: 5 });
 
   return {
-    summary: cleanSummary,
-    results: results.slice(0, 5),
+    summary: ranked.citedSummary,
+    results: ranked.results,
+    partialTimeout,
   };
 }
 
@@ -570,6 +606,7 @@ interface ChatRequestBody {
   tasks?: Array<{ title: string; completed: boolean }>;
   routine?: string[];
   syllabus?: string[];
+  memoryFacts?: string[];
   useResearch?: boolean;
   modelId?: string;
   modelLabel?: string;
@@ -640,11 +677,20 @@ async function createApp() {
       res.status(400).json({ error: 'Search query is required.' });
       return;
     }
-    const searchData = await executeFreeOpenWebSearch(query);
+    const clientAbort = new AbortController();
+    req.on('close', () => {
+      if (!res.writableEnded) clientAbort.abort();
+    });
+    const searchData = await executeFreeOpenWebSearch(query, clientAbort.signal);
+    if (clientAbort.signal.aborted) return;
     res.json(searchData);
   });
 
   app.post('/api/shamia/chat', async (req, res) => {
+    const clientAbort = new AbortController();
+    req.on('close', () => {
+      if (!res.writableEnded) clientAbort.abort();
+    });
     const body = (req.body || {}) as ChatRequestBody;
     const message = typeof body.message === 'string' ? body.message.trim() : '';
 
@@ -744,19 +790,27 @@ async function createApp() {
       Array.isArray(body.routine) ? body.routine : [],
       Array.isArray(body.syllabus) ? body.syllabus : [],
       requestedModelId,
-      modelLabel
+      modelLabel,
+      Array.isArray(body.memoryFacts) ? body.memoryFacts : []
     );
 
     let preFetchedSearchLinks: GroundingLink[] = [];
     let preFetchedSearchSummary = '';
     if (useResearch) {
-      const freeSearch = await executeFreeOpenWebSearch(message);
+      const freeSearch = await executeFreeOpenWebSearch(message, clientAbort.signal);
+      if (clientAbort.signal.aborted) return;
       preFetchedSearchSummary = freeSearch.summary;
-      preFetchedSearchLinks = freeSearch.results.map((r) => ({ title: r.title, uri: r.url }));
+      preFetchedSearchLinks = freeSearch.results.map((r) => ({
+        index: r.index,
+        title: r.title,
+        uri: r.url,
+        source: r.source,
+        snippet: r.snippet,
+      }));
     }
 
     const searchPromptBlock = preFetchedSearchSummary
-      ? `\n\n[LIVE WEB SEARCH CONTEXT — SYNTHESIZE INTO A CLEAN, CONSTRUCTIVE, USER-FRIENDLY ANSWER IN YOUR OWN WORDS. NEVER REPEAT CUT-OFF SNIPPETS OR HTML ARTIFACTS]:\n${preFetchedSearchSummary}`
+      ? `\n\n[LIVE WEB SEARCH CONTEXT — CITE CLAIMS INLINE WITH [1], [2], etc. NEVER REPEAT HTML ARTIFACTS]:\n${preFetchedSearchSummary}`
       : '';
 
     const openMessages = [
@@ -876,14 +930,16 @@ async function createApp() {
     // PATH 2: Exact NVIDIA NIM Open-Weight API (NVIDIA_API_KEY)
     // =========================================================================
     const nvidiaKey = getConfiguredKey('NVIDIA_API_KEY', 'MY_NVIDIA_API_KEY');
-    if (nvidiaKey && weightSpec?.nvidiaModel) {
+    if (nvidiaKey && weightSpec?.nvidiaModel && !clientAbort.signal.aborted) {
       const nvidiaRes = await callVerifiedOpenAiProvider({
         url: 'https://integrate.api.nvidia.com/v1/chat/completions',
         apiKey: nvidiaKey,
         expectedModel: weightSpec.nvidiaModel,
         messages: openMessages,
         temperature: modelProfile?.temperature ?? 0.4,
+        signal: clientAbort.signal,
       });
+      if (clientAbort.signal.aborted) return;
       if (nvidiaRes) {
         const { cleanText, coachingTip } = extractCoachingTip(nvidiaRes.text);
         const provenance = createVerifiedProvenance({
@@ -917,14 +973,16 @@ async function createApp() {
     // PATH 3: Exact HuggingFace Inference Router (HF_TOKEN)
     // =========================================================================
     const hfToken = getConfiguredKey('HF_TOKEN', 'MY_HUGGINGFACE_TOKEN');
-    if (hfToken && weightSpec?.hfModel) {
+    if (hfToken && weightSpec?.hfModel && !clientAbort.signal.aborted) {
       const hfRes = await callVerifiedOpenAiProvider({
         url: 'https://router.huggingface.co/v1/chat/completions',
         apiKey: hfToken,
         expectedModel: weightSpec.hfModel,
         messages: openMessages,
         temperature: modelProfile?.temperature ?? 0.4,
+        signal: clientAbort.signal,
       });
+      if (clientAbort.signal.aborted) return;
       if (hfRes) {
         const { cleanText, coachingTip } = extractCoachingTip(hfRes.text);
         const provenance = createVerifiedProvenance({
@@ -958,7 +1016,7 @@ async function createApp() {
     // PATH 4: Exact OpenRouter Open-Weight API (OPENROUTER_API_KEY)
     // =========================================================================
     const openRouterKey = getConfiguredKey('OPENROUTER_API_KEY', 'MY_OPENROUTER_API_KEY');
-    if (openRouterKey && weightSpec?.openRouterModel) {
+    if (openRouterKey && weightSpec?.openRouterModel && !clientAbort.signal.aborted) {
       const orRes = await callVerifiedOpenAiProvider({
         url: 'https://openrouter.ai/api/v1/chat/completions',
         apiKey: openRouterKey,
@@ -968,7 +1026,9 @@ async function createApp() {
         extraHeaders: {
           'X-Title': 'S.H.A.M.I.A.',
         },
+        signal: clientAbort.signal,
       });
+      if (clientAbort.signal.aborted) return;
       if (orRes) {
         const { cleanText, coachingTip } = extractCoachingTip(orRes.text);
         const provenance = createVerifiedProvenance({

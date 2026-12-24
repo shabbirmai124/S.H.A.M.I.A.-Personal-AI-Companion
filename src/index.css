@@ -1,17 +1,54 @@
 @import "tailwindcss";
 
-@layer base {
-  :root {
-    --font-display: 'Outfit', system-ui, -apple-system, sans-serif;
-    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
-  }
+@theme {
+  /* Elevation Hierarchy (3 distinct luminance tiers + visible 1px outline) */
+  --color-bg: #05080f;
+  --color-surface: #0b1018;
+  --color-surface-elevated: #121a26;
+  --color-surface-variant: #192434;
+  --color-outline: rgba(148, 163, 184, 0.22);
+  --color-outline-strong: rgba(148, 163, 184, 0.36);
 
+  /* WCAG AA Verified Text Tokens (all >= 4.5:1 against surface & elevated) */
+  --color-on-surface: #eef2f7;
+  --color-on-surface-secondary: #cbd5e1;
+  --color-on-surface-muted: #94a3b8;
+
+  /* Accent Discipline: Cyan primary, Sapphire secondary, Violet tertiary (thinking only) */
+  --color-primary: #38bdf8;
+  --color-primary-hover: #7dd3fc;
+  --color-primary-container: rgba(56, 189, 248, 0.14);
+  --color-on-primary: #05080f;
+  --color-secondary: #60a5fa;
+  --color-tertiary: #a78bfa;
+
+  /* Semantic Status Colors (strictly semantic use only) */
+  --color-success: #34d399;
+  --color-success-container: rgba(52, 211, 153, 0.14);
+  --color-warning: #fbbf24;
+  --color-warning-container: rgba(251, 191, 36, 0.14);
+  --color-error: #fb7185;
+  --color-error-container: rgba(244, 63, 94, 0.16);
+
+  /* Typography (2 families max: Sans for prose, Mono for HUD telemetry) */
+  --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Radius Scale */
+  --radius-sm: 0.5rem;   /* 8px */
+  --radius-md: 0.75rem;  /* 12px */
+  --radius-lg: 1rem;     /* 16px */
+  --radius-full: 9999px;
+}
+
+@layer base {
   html,
   body {
     font-family: var(--font-sans);
-    background-color: #06080C;
-    color: #E8EEF3;
+    background-color: var(--color-bg);
+    color: var(--color-on-surface);
+    line-height: 1.5;
   }
 
   h1,
@@ -19,15 +56,22 @@
   h3,
   .font-display {
     font-family: var(--font-display);
+    letter-spacing: -0.01em;
   }
 
   .font-mono-tabular {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
+
+  /* Ensure clear keyboard focus rings everywhere */
+  :focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
 }
 
-@keyframes core-rotate {
+@keyframes dial-rotate {
   from {
     transform: rotate(0deg);
   }
@@ -36,7 +80,7 @@
   }
 }
 
-@keyframes core-rotate-reverse {
+@keyframes dial-rotate-reverse {
   from {
     transform: rotate(360deg);
   }
@@ -45,46 +89,55 @@
   }
 }
 
-@keyframes core-wave {
+@keyframes dial-wave {
   0% {
-    transform: scale(0.9);
-    opacity: 0.65;
+    transform: scale(0.92);
+    opacity: 0.6;
   }
   100% {
-    transform: scale(1.38);
+    transform: scale(1.32);
     opacity: 0;
   }
 }
 
-@keyframes core-breathe {
+@keyframes dial-breathe {
   0%, 100% {
     transform: scale(0.98);
-    opacity: 0.78;
+    opacity: 0.85;
   }
   50% {
-    transform: scale(1.03);
+    transform: scale(1.02);
     opacity: 1;
   }
 }
 
 .animate-core-slow {
-  animation: core-rotate 34s linear infinite;
+  animation: dial-rotate 34s linear infinite;
 }
 
 .animate-core-fast {
-  animation: core-rotate 7s linear infinite;
+  animation: dial-rotate 7s linear infinite;
 }
 
 .animate-core-reverse {
-  animation: core-rotate-reverse 24s linear infinite;
+  animation: dial-rotate-reverse 24s linear infinite;
 }
 
 .animate-core-wave {
-  animation: core-wave 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  animation: dial-wave 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
 }
 
 .animate-core-breathe {
-  animation: core-breathe 3.6s ease-in-out infinite;
+  animation: dial-breathe 3.6s ease-in-out infinite;
+}
+
+/* Pause animations cleanly when tab/app is backgrounded */
+.app-hidden .animate-core-slow,
+.app-hidden .animate-core-fast,
+.app-hidden .animate-core-reverse,
+.app-hidden .animate-core-wave,
+.app-hidden .animate-core-breathe {
+  animation-play-state: paused !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -93,13 +146,13 @@
   .animate-core-reverse,
   .animate-core-wave,
   .animate-core-breathe {
-    animation: none;
+    animation: none !important;
   }
 }
 
 .hud-scroll::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
 }
 
 .hud-scroll::-webkit-scrollbar-track {
@@ -107,10 +160,10 @@
 }
 
 .hud-scroll::-webkit-scrollbar-thumb {
-  background: rgba(148, 179, 196, 0.22);
+  background: var(--color-outline-strong);
   border-radius: 9999px;
 }
 
 .hud-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(56, 189, 248, 0.4);
+  background: var(--color-primary);
 }

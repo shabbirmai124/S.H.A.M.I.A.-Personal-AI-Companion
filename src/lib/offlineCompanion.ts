@@ -1,6 +1,7 @@
 import type { CoachingTip, ConversationalIntent } from '../types/shamia';
 import { detectConversationalIntent } from './intentEngine';
-import { MODEL_DISTINCT_PROFILES } from './shamiaPrompts';
+import { evaluateSafeArithmetic } from './toolExecutor';
+import { decodeAndSanitizeText } from './webSearchUtils';
 
 export interface OfflineCompanionReply {
   text: string;
@@ -9,40 +10,12 @@ export interface OfflineCompanionReply {
   showBreathingTool?: boolean;
 }
 
+/**
+ * Re-exports the Unicode-safe HTML sanitizer so existing callers stay aligned
+ * with one single implementation (no duplicate hand-rolled decoders).
+ */
 export function cleanHtmlArtifacts(raw: string, preserveNewlines = false): string {
-  if (!raw) return '';
-  const decoded = raw
-    .replace(/\r\n/g, '\n')
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-    .replace(/<\/?[a-z][a-z0-9-]*(?:\s[^>]*)?\/?>/gi, ' ')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#0*39;|&apos;|&#x0*27;/gi, "'")
-    .replace(/&#0*34;|&#x0*22;/gi, '"')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&ndash;|&#8211;/gi, '–')
-    .replace(/&mdash;|&#8212;/gi, '—')
-    .replace(/&#(\d+);/g, (_m, code) => {
-      const num = Number(code);
-      return Number.isFinite(num) ? String.fromCharCode(num) : '';
-    })
-    .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
-      const num = parseInt(hex, 16);
-      return Number.isFinite(num) ? String.fromCharCode(num) : '';
-    });
-
-  if (preserveNewlines) {
-    return decoded
-      .replace(/[ \t]+/g, ' ')
-      .replace(/[ \t]+\n/g, '\n')
-      .replace(/\n[ \t]+/g, '\n')
-      .replace(/\n{3,}/g, '\n\n')
-      .trim();
-  }
-
-  return decoded.replace(/\s+/g, ' ').trim();
+  return decodeAndSanitizeText(raw, preserveNewlines);
 }
 
 const ENGLISH_CORRECTIONS: Array<{
@@ -99,45 +72,61 @@ export function generateOfflineCompanionReply(
   input: string,
   addressAs: string,
   fullName: string,
-  activeModelId = 'gemma-4-free',
-  activeModelLabel = 'Gemma 4 · Real-Time Search',
+  activeModelId = 'offline-core',
+  activeModelLabel = 'S.H.A.M.I.A. Offline Core',
   webSearchContext = ''
 ): OfflineCompanionReply {
   const addr = addressAs.trim() || 'Sir';
   const trimmed = input.trim();
   const lower = trimmed.toLowerCase();
   const intent = detectConversationalIntent(trimmed);
-  const profile = MODEL_DISTINCT_PROFILES[activeModelId];
-  const resolvedLabel = activeModelLabel || profile?.displayName || activeModelId;
 
-  // 1. Explicit question asking which AI model is currently being used
+  // 0. Deterministic arithmetic solver (works 100% offline with zero eval())
+  const calcMatch = trimmed.match(
+    /^(?:calc(?:ulate)?|compute|eval(?:uate)?|what\s+is|solve)?\s*[:=]?\s*([(\d][\d+\-*/%^().\s×÷−]{1,100}[)\d])\s*\??$/i
+  );
+  if (calcMatch && /[+\-*/%^×÷−]/.test(calcMatch[1])) {
+    const expr = calcMatch[1].trim();
+    const evalResult = evaluateSafeArithmetic(expr);
+    if (evalResult.ok) {
+      return {
+        intent: 'general',
+        text: `**Result**: \`${expr} = ${evalResult.value}\`\n\nComputed deterministically by Offline Core (exact local arithmetic parser — not a language model).`,
+      };
+    }
+    return {
+      intent: 'general',
+      text: `Could not evaluate \`${expr}\`: ${evalResult.error}`,
+    };
+  }
+
+  // 1. Explicit question asking which AI model is currently being used — NEVER impersonate an LLM!
   if (
     /\b(which\s+(?:ai\s+)?model|what\s+(?:ai\s+)?model|model\s+am\s+i\s+using|model\s+are\s+you|active\s+model|current\s+model|which\s+model\s+is\s+this|running\s+on\s+right\s+now)\b/i.test(
       lower
     )
   ) {
-    const archNote = profile?.architectureNote
-      ? ` (${profile.architectureNote})`
-      : '';
     return {
       intent: 'general',
-      text: `You are currently using **${resolvedLabel}** (Model ID: \`${activeModelId}\`)${archNote}, ${addr}. I am S.H.A.M.I.A., created by and for ${fullName}, and I am generating responses strictly from ${resolvedLabel}.`,
+      text: `**Offline Core** — deterministic local rule engine (**not a language model**), ${addr}. Selected profile is **${activeModelLabel}** (\`${activeModelId}\`), which is currently not running live neural weights on this response. For open-ended conversational AI, connect an API key, Local Ollama, or install ONNX weights in the **Models** tab.`,
     };
   }
 
-  // 1B. General S.H.A.M.I.A. Identity / Name question (without mentioning model unless asked)
+  // 1B. General S.H.A.M.I.A. Identity / Name question
   if (/\b(your name|who are you|what is shamia|meaning of shamia)\b/i.test(lower)) {
     return {
       intent: 'general',
-      text: `I am **S.H.A.M.I.A.** (*Smart Human-aligned Assistant & Mindful Interactive Aid*), created exclusively by and for ${fullName}, ${addr}. I am your personal voice companion, real-time English speaking coach, daily routine & university syllabus planner, and permission-guarded device assistant.`,
+      text: `I am **S.H.A.M.I.A.**, a local-first personal agent built for ${fullName}, ${addr}. This response comes from **Offline Core** (deterministic local rules, not a language model), handling device controls, math, tasks, notes, memory, routine planning, and basic English tips locally.`,
     };
   }
 
   // 2. Processor / 4nm vs 6nm Smartphone Architecture Query
   if (/\b(4\s*nm|6\s*nm|3\s*nm|processor|chipset|snapdragon|dimensity)\b/i.test(lower)) {
+    const extraSearch = cleanHtmlArtifacts(webSearchContext);
+    const searchBlock = extraSearch ? `\n\n**Web Search Notes:**\n${extraSearch}` : '';
     return {
       intent: 'general',
-      text: `Here is a detailed comparison of 4nm and 6nm smartphone processors, ${addr}:\n• **4nm Flagship & Upper-Midrange Phones** (higher transistor density, superior battery efficiency, and stronger NPU throughput for under-10B open-weight AI models): Samsung Galaxy S24/S23 series (Snapdragon 8 Gen 3 / Gen 2), Xiaomi 14 / OnePlus 12, Google Pixel 8 / 9 (Tensor G3/G4), Redmi Note 13 Pro 5G (Snapdragon 7s Gen 2), and Poco X6 Pro (Dimensity 8300-Ultra).\n• **6nm Balanced Efficiency Phones** (reliable thermal stability for everyday multitasking and lightweight 0.5B–4B open-weight AI models): Samsung Galaxy A34 / Realme 11 Pro (Dimensity 1080 / 7050), Moto G84 / Poco X5 5G (Snapdragon 695), and Redmi Note 13 5G (Dimensity 6080).`,
+      text: `Here is a reference comparison of 4nm and 6nm smartphone processors, ${addr} (Offline Core summary — not a language model):\n• **4nm Phones** (higher transistor density, stronger efficiency for 4B–8B quantized local models): Samsung Galaxy S24/S23 (Snapdragon 8 Gen 3 / Gen 2), Xiaomi 14, OnePlus 12, Google Pixel 8/9 (Tensor G3/G4), Poco X6 Pro (Dimensity 8300-Ultra).\n• **6nm Phones** (steady thermals for everyday tasks and 0.36B–2B quantized models): Samsung Galaxy A34 / Realme 11 Pro (Dimensity 1080/7050), Moto G84 / Poco X5 5G (Snapdragon 695), Redmi Note 13 5G (Dimensity 6080).${searchBlock}`,
     };
   }
 
@@ -149,17 +138,17 @@ export function generateOfflineCompanionReply(
       return {
         intent: 'mental-support',
         showBreathingTool: true,
-        text: `Take a slow moment with me, ${addr}. You do not have to solve everything in the next five minutes—let us drop your shoulders, run a quick 4-4-6 breath together below, and tackle just one small step afterward.`,
+        text: `Take a slow moment with me, ${addr}. You do not have to solve everything in the next five minutes — drop your shoulders, try one cycle of the 4-4-6 breathing timer below, and choose just one small next step afterward.`,
       };
     }
     return {
       intent: 'mental-support',
       showBreathingTool: true,
-      text: `I hear you, ${addr}, and you do not have to carry that weight silently. Tell me what is weighing heaviest on you right now—we can untangle it step by step, or simply take a quiet pause.`,
+      text: `I hear you, ${addr}. If you want to break down what is weighing on you into one manageable list, tell me the top item or use the breathing reset below.`,
     };
   }
 
-  // 4. English Speaking & Grammar Coach (only when genuinely requesting English coaching or matching a grammar rule)
+  // 4. English Speaking & Grammar Coach
   if (
     intent === 'english-tutor' ||
     /\b(grammar|idiom|interview|english\s+(?:practice|speaking|tutor|coach)|correct\s+my\s+(?:english|sentence|grammar)|fix\s+my\s+(?:english|sentence|grammar))\b/i.test(
@@ -174,7 +163,7 @@ export function generateOfflineCompanionReply(
             naturalPhrase: rule.naturalPhrase,
             tip: rule.tip,
           },
-          text: `Good effort, ${addr}—your meaning is completely clear. A smoother, more natural way to phrase that is "${rule.naturalPhrase}" (${rule.tip}). How did the rest of your conversation go?`,
+          text: `Good effort, ${addr} — your meaning is clear. A smoother way to phrase that is "${rule.naturalPhrase}". (${rule.tip}) How did the rest of your conversation go?`,
         };
       }
     }
@@ -186,7 +175,7 @@ export function generateOfflineCompanionReply(
           naturalPhrase: 'Hit the ground running',
           tip: 'Means starting a new project or day with immediate energy and readiness.',
         },
-        text: `Here is a practical everyday phrase, ${addr}: "hit the ground running." For example: "After reviewing our project notes, we hit the ground running this morning." Try using it in a sentence of your own!`,
+        text: `Here is a practical everyday phrase, ${addr}: "hit the ground running." Example: "After reviewing our project notes, we hit the ground running this morning." Try using it in a sentence of your own.`,
       };
     }
 
@@ -195,9 +184,9 @@ export function generateOfflineCompanionReply(
         intent: 'english-tutor',
         coachingTip: {
           naturalPhrase: 'Structure answers with Context -> Action -> Result',
-          tip: 'Keep sentences under 20 words and pause briefly between ideas for confident pacing.',
+          tip: 'Keep sentences under 20 words and pause briefly between ideas for steady pacing.',
         },
-        text: `Let us practice, ${addr}: "Tell me about a challenging technical problem you solved recently, and how you approached it." Speak or type your answer naturally and I will refine it with you in detail.`,
+        text: `Practice prompt, ${addr}: "Tell me about a challenging technical problem you solved recently, and how you approached it." Answer in 3-4 sentences.`,
       };
     }
 
@@ -206,64 +195,64 @@ export function generateOfflineCompanionReply(
     return {
       intent: 'english-tutor',
       coachingTip: {
-        tip: 'Tip: Speak at a steady, unhurried pace and connect ideas with "firstly", "in addition", or "as a result".',
+        tip: 'Tip: Connect ideas with "firstly", "in addition", or "as a result" for clearer flow.',
       },
-      text: `Ready to practice spoken English with you, ${addr}. ${prompt}`,
+      text: `Ready to practice spoken English, ${addr}. ${prompt}`,
     };
   }
 
-  // 5. Offline Academic, CS & Syllabus Knowledge Responder
+  // 5. Offline Academic & Planning Templates (no raw LaTeX dollar signs!)
   if (/\bbinary\s+search\b/i.test(lower)) {
     return {
       intent: 'general',
-      text: `At your service, ${addr}. Binary search is an efficient divide-and-conquer search algorithm that finds a target value within a **sorted array** by repeatedly comparing the target with the middle element and eliminating half of the remaining search space at every step.\n• **Time & Space Complexity**: It runs in logarithmic $O(\\log n)$ time and $O(1)$ iterative space, making it dramatically faster than $O(n)$ linear search for large datasets.\n• **Core Requirement**: The collection must be sorted prior to searching so that comparing the midpoint deterministically tells you whether the target lies in the left or right half.`,
+      text: `Binary search is a divide-and-conquer algorithm that locates a target in a **sorted array** by comparing with the midpoint and discarding half the remaining range each step.\n• **Time & Space Complexity**: \`O(log n)\` time and \`O(1)\` iterative space (\`O(log n)\` stack space if recursive).\n• **Precondition**: The input must already be sorted so midpoint comparisons reliably eliminate one half.\n\n*(Offline Core reference — not a language model.)*`,
     };
   }
 
   if (/\b(study\s+plan|study\s+schedule|routine|syllabus)\b/i.test(lower)) {
     return {
       intent: 'general',
-      text: `Here is a structured study plan tailored to your schedule, ${addr}:\n1. **Deep-Work Sprint 1 (45 mins)**: Tackle your highest-priority university syllabus topic during your morning routine block with zero distractions.\n2. **Active Recall & Summary (10 mins)**: Close your notes and write down the three most important concepts or formulas from memory.\n3. **Spoken English Reinforcement (5 mins)**: Explain the topic aloud to me in your own words to lock in both academic retention and spoken fluency.`,
+      text: `Suggested study block structure, ${addr}:\n1. **Deep-Work Sprint (45 mins)**: Work through your highest-priority syllabus topic with Do Not Disturb enabled.\n2. **Active Recall (10 mins)**: Close your notes and list the 3 key definitions or formulas from memory.\n3. **Spoken Review (5 mins)**: Explain the topic aloud to verify understanding and practice fluency.\n\n*(Offline Core planner — not a language model.)*`,
     };
   }
 
-  // 6. Constructive Web Search Synthesis if clean search context was gathered
-  const cleanedSearch = cleanHtmlArtifacts(webSearchContext);
+  // 6. Cited Web Search Synthesis (keeps [1], [2] markers intact)
+  const cleanedSearch = cleanHtmlArtifacts(webSearchContext, true);
   if (cleanedSearch && cleanedSearch.length > 25) {
     return {
       intent: 'general',
-      text: `Here is a complete, synthesized overview for your query, ${addr}:\n\n${cleanedSearch}`,
+      text: `Here are deduplicated web results for your query, ${addr} (Offline Core summary — not a language model):\n\n${cleanedSearch}`,
     };
   }
 
-  // 7. Normal Everyday Conversation (Greetings, Gratitude, Capabilities)
+  // 7. Everyday Greetings & Capabilities
   if (/^(hi|hello|hey|good morning|good afternoon|good evening|how are you|how's it going|what's up)\b/i.test(lower)) {
     return {
       intent: 'general',
       text: /how are you|how's it going|what's up/i.test(lower)
-        ? `All systems are running smoothly, ${addr}—thank you for asking. What would you like to explore, study, or build today?`
-        : `At your service, ${addr}. How can I assist you with your studies, spoken English practice, research, or device controls right now?`,
+        ? `Offline Core is ready, ${addr}. Ask me to calculate math, manage tasks/notes/memory, control device settings, or switch to a live LLM in the Models tab.`
+        : `Ready to help, ${addr}. What would you like to calculate, schedule, save to memory, or look up today?`,
     };
   }
 
   if (/\b(thank you|thanks|appreciate it|good job|well done)\b/i.test(lower)) {
     return {
       intent: 'general',
-      text: `You are very welcome, ${addr}. Let me know whenever you need detailed assistance with another topic.`,
+      text: `You are welcome, ${addr}. Let me know what you need next.`,
     };
   }
 
   if (/\b(what can you do|help me|capabilities|features)\b/i.test(lower)) {
     return {
       intent: 'general',
-      text: `At your service, ${addr}. I can provide detailed answers across computer science and university courses, coach your spoken English in real time, search Google and the live web constructively, organize your Daily Routine & University Syllabus, and manage phone hardware controls safely behind your Permission Vault.`,
+      text: `Here is what **Offline Core** (deterministic local rules, not a language model) can run immediately, ${addr}:\n• **Math**: Type any expression like \`calculate (24 * 15) / 3\`\n• **Device Controls**: Wi-Fi, Bluetooth, DND, flashlight, brightness, alarms, dialer, allowlisted apps (enforced by Permission Vault)\n• **Memory**: Save and recall tasks, notes, routine blocks, syllabus items, and long-term facts\n• **Web Search**: Optional cited search when network toggle is ON\n\nFor open-ended conversational AI, connect an API key, Local Ollama, or install ONNX weights in **Models**.`,
     };
   }
 
   if (/\b(good night|bye|see you|take care|going to sleep)\b/i.test(lower)) {
     return {
       intent: 'general',
-      text: `Have a restful evening, ${addr}. I will be right here whenever you return.`,
+      text: `Have a restful evening, ${addr}. Local state is saved and ready when you return.`,
     };
   }
 
@@ -275,12 +264,12 @@ export function generateOfflineCompanionReply(
           naturalPhrase: rule.naturalPhrase,
           tip: rule.tip,
         },
-        text: `Got it, ${addr}. Quick fluency polish: try saying "${rule.naturalPhrase}" (${rule.tip}). What would you like to focus on next?`,
+        text: `Got it, ${addr}. Quick fluency polish: try saying "${rule.naturalPhrase}" (${rule.tip}).`,
       };
     }
   }
 
-  // 8. Unclear / gibberish / unrecognized offline prompt — ask honestly instead of fabricating a template
+  // 8. Honest unrecognized prompt fallback
   const looksUnclearOrGibberish =
     trimmed.length <= 2 ||
     /(.)\1{2,}/.test(lower) ||
@@ -289,12 +278,12 @@ export function generateOfflineCompanionReply(
   if (looksUnclearOrGibberish) {
     return {
       intent: 'general',
-      text: `I did not quite understand "${trimmed}", ${addr}. It looks like a typo or random letters—could you retype your question or tell me what topic you would like help with?`,
+      text: `I did not understand "${trimmed}", ${addr}. Could you rephrase your request or specify a command (for example: "calculate 12 * 8", "add task ...", or "remember ...")?`,
     };
   }
 
   return {
     intent: 'general',
-    text: `I could not reach the live inference engine for "${trimmed}" right now, ${addr}. Please resend your question in a moment, or enable a locally installed offline model in the Models tab for full offline reasoning.`,
+    text: `**Offline Core — not a language model.** I do not have a live neural model connected for "${trimmed}", ${addr}. For conversational AI, connect an API key, Local Ollama, or install ONNX weights in the **Models** tab. Deterministic tools (math, tasks, notes, memory, alarms, device controls) work immediately offline.`,
   };
 }

@@ -1,6 +1,7 @@
 import type {
   AlarmItem,
   DeviceControlState,
+  MemoryFact,
   MusicTrack,
   NoteItem,
   OfflineVoiceModelSpec,
@@ -15,9 +16,25 @@ import type {
 } from '../types/shamia';
 
 export const SYSTEM_NAME = 'S.H.A.M.I.A.';
-export const SYSTEM_MEANING = 'Smart Human-aligned Assistant & Mindful Interactive Aid';
+export const SYSTEM_MEANING = 'Local-First Personal Agent & Device Assistant';
 export const AUTHOR_NAME = 'Md Shabbir Mia';
 export const AUTHOR_EMAIL = 'shabbirmia520@gmail.com';
+
+let idCounter = 0;
+
+/**
+ * Generates collision-free identifiers even when multiple items are created
+ * within the same millisecond (e.g. inside an agent loop or batched state updates).
+ */
+export function createSafeId(prefix: string): string {
+  idCounter += 1;
+  const rand =
+    typeof globalThis !== 'undefined' &&
+    typeof globalThis.crypto?.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID().slice(0, 8)
+      : Math.random().toString(36).slice(2, 10);
+  return `${prefix}-${Date.now()}-${idCounter}-${rand}`;
+}
 
 export const DEFAULT_USER_IDENTITY: UserIdentityProfile = {
   fullName: 'Md Shabbir Mia',
@@ -36,10 +53,13 @@ export const OPEN_SOURCE_MODEL_CATALOG: OpenSourceModelSpec[] = [
   {
     id: 'gemma-4-free',
     name: 'Gemma 4 · Real-Time Search',
-    provider: 'Google · Live Google Search',
+    provider: 'Google · Open Weights + Optional Search',
     params: '4B – 27B Cloud',
-    sizeLabel: 'Free Cloud + Google Search',
+    sizeLabel: 'Cloud API (Key Required) / ~2.5 GB Local',
     minRamGb: 4,
+    estimatedSizeMb: 2500,
+    batteryImpact: 'medium',
+    verificationStatus: 'verified',
     chipsetNote: '4nm / 6nm Ready',
     runtime: 'cloud',
     family: 'gemma',
@@ -47,121 +67,7 @@ export const OPEN_SOURCE_MODEL_CATALOG: OpenSourceModelSpec[] = [
     hfRepo: 'onnx-community/gemma-3-1b-it-ONNX',
     ollamaTag: 'gemma3:4b',
     summary:
-      'Gemma 4 assistant tier paired directly with real-time Google Search grounding and live device actions.',
-    smartphoneReady: true,
-  },
-  {
-    id: 'qwen3-8b-chinese',
-    name: 'Qwen 3 8B (Chinese Open Weight)',
-    provider: 'Alibaba Apache 2.0',
-    params: '8B',
-    sizeLabel: 'Free Cloud / ~4.8 GB Q4',
-    minRamGb: 8,
-    chipsetNote: '4nm Flagship Phone Ready',
-    runtime: 'cloud',
-    family: 'qwen',
-    freeOnlineAvailable: true,
-    hfRepo: 'onnx-community/Qwen3-4B-ONNX',
-    ollamaTag: 'qwen3:8b',
-    summary:
-      'Flagship under-10B Chinese open-weight reasoning model delivering top accuracy for study, science, and chat.',
-    smartphoneReady: true,
-  },
-  {
-    id: 'qwen3-4b-edge',
-    name: 'Qwen 3 4B (Phone Efficiency King)',
-    provider: 'Alibaba Apache 2.0',
-    params: '4B',
-    sizeLabel: 'Free Cloud / ~2.4 GB Q4',
-    minRamGb: 4,
-    chipsetNote: '4nm / 6nm Phone Ready',
-    runtime: 'cloud',
-    family: 'qwen',
-    freeOnlineAvailable: true,
-    hfRepo: 'onnx-community/Qwen3-4B-ONNX',
-    ollamaTag: 'qwen3:4b',
-    summary:
-      'Efficient 4B Chinese open-weight model rivaling 8B–14B models while fitting smoothly on 4nm/6nm phones.',
-    smartphoneReady: true,
-  },
-  {
-    id: 'minicpm-o-26',
-    name: 'MiniCPM-o 2.6 8B (Chinese Voice AI)',
-    provider: 'OpenBMB Tsinghua Open Source',
-    params: '8B',
-    sizeLabel: 'Free Cloud / ~4.9 GB Q4',
-    minRamGb: 8,
-    chipsetNote: '4nm Flagship Voice & AI',
-    runtime: 'cloud',
-    family: 'minicpm',
-    freeOnlineAvailable: true,
-    ollamaTag: 'minicpm-o2.6',
-    summary:
-      'Tsinghua OpenBMB under-10B open model optimized for accurate spoken voice assistant conversation.',
-    smartphoneReady: true,
-  },
-  {
-    id: 'glm-4-9b',
-    name: 'GLM-4 9B Chat (Zhipu Chinese Open)',
-    provider: 'Zhipu AI Apache 2.0',
-    params: '9B',
-    sizeLabel: 'Free Cloud / ~5.3 GB Q4',
-    minRamGb: 8,
-    chipsetNote: '4nm Flagship Ready',
-    runtime: 'cloud',
-    family: 'glm',
-    freeOnlineAvailable: true,
-    ollamaTag: 'glm4:9b',
-    summary:
-      'Popular Zhipu AI 9B Chinese open-weight model built for high-precision reasoning, coding, and syllabus study.',
-    smartphoneReady: true,
-  },
-  {
-    id: 'nemotron-nano-8b',
-    name: 'NVIDIA Nemotron Nano 8B (Open Weights)',
-    provider: 'NVIDIA Open Model License',
-    params: '8B',
-    sizeLabel: 'NVIDIA NIM / HF / ~4.7 GB Ollama',
-    minRamGb: 8,
-    chipsetNote: '4nm Flagship Phone Ready',
-    runtime: 'cloud',
-    family: 'nemotron',
-    freeOnlineAvailable: true,
-    ollamaTag: 'nemotron-mini',
-    summary:
-      'NVIDIA open-weight 8B reasoning & instruction model via NVIDIA NIM, HuggingFace Router, OpenRouter, or local Ollama.',
-    smartphoneReady: true,
-  },
-  {
-    id: 'nemotron-mini-4b',
-    name: 'NVIDIA Nemotron Mini 4B (Mobile Edge)',
-    provider: 'NVIDIA Open Model License',
-    params: '4B',
-    sizeLabel: 'NVIDIA NIM / HF / ~2.3 GB Ollama',
-    minRamGb: 4,
-    chipsetNote: '4nm / 6nm Phone Ready',
-    runtime: 'cloud',
-    family: 'nemotron',
-    freeOnlineAvailable: true,
-    ollamaTag: 'nemotron-mini:4b',
-    summary:
-      'NVIDIA compact 4B open-weight model pruned and distilled for fast mobile reasoning via NVIDIA NIM, HuggingFace, or local Ollama.',
-    smartphoneReady: true,
-  },
-  {
-    id: 'gpt-oss-20b-free',
-    name: 'GPT-OSS 20B (Open Weights)',
-    provider: 'OpenAI Apache 2.0',
-    params: '20B MoE',
-    sizeLabel: 'Free Cloud / ~13 GB Ollama',
-    minRamGb: 16,
-    chipsetNote: 'Free Cloud / 16GB+ Local',
-    runtime: 'cloud',
-    family: 'gpt-oss',
-    freeOnlineAvailable: true,
-    ollamaTag: 'gpt-oss:20b',
-    summary:
-      '20-billion parameter Apache 2.0 open-weight reasoning model for deep answers online or locally via Ollama.',
+      'Gemma open-weight model family with optional live web search grounding and device tool integration.',
     smartphoneReady: true,
   },
   {
@@ -169,8 +75,11 @@ export const OPEN_SOURCE_MODEL_CATALOG: OpenSourceModelSpec[] = [
     name: 'Gemma 3 · Open Weights',
     provider: 'Google Open Source',
     params: '1B – 4B',
-    sizeLabel: 'Free Cloud / ~1.4 GB Q4',
+    sizeLabel: 'Cloud API / ~1.4 GB Q4',
     minRamGb: 2,
+    estimatedSizeMb: 1400,
+    batteryImpact: 'low',
+    verificationStatus: 'verified',
     chipsetNote: '6nm+ / 4nm Ready',
     runtime: 'cloud',
     family: 'gemma',
@@ -178,75 +87,7 @@ export const OPEN_SOURCE_MODEL_CATALOG: OpenSourceModelSpec[] = [
     hfRepo: 'onnx-community/gemma-3-1b-it-ONNX',
     ollamaTag: 'gemma3:1b',
     summary:
-      'Runs free immediately online with live Google Search, or install offline via browser WebGPU / Ollama.',
-    smartphoneReady: true,
-  },
-  {
-    id: 'llama-32-free',
-    name: 'Llama 3.2 1B Instruct',
-    provider: 'Meta Open Source',
-    params: '1.2B',
-    sizeLabel: 'Free Cloud / ~780 MB Q4',
-    minRamGb: 2,
-    chipsetNote: '6nm+ / 4nm Ready',
-    runtime: 'cloud',
-    family: 'llama',
-    freeOnlineAvailable: true,
-    hfRepo: 'onnx-community/Llama-3.2-1B-Instruct-q4f16',
-    ollamaTag: 'llama3.2:1b',
-    summary:
-      'Meta mobile-optimized 1B open model. Instant free chat online, or cache locally for offline use.',
-    smartphoneReady: true,
-  },
-  {
-    id: 'qwen25-1.5b-edge',
-    name: 'Qwen 2.5 1.5B Instruct',
-    provider: 'Alibaba Apache 2.0',
-    params: '1.5B',
-    sizeLabel: 'Free Cloud / ~980 MB Q4',
-    minRamGb: 3,
-    chipsetNote: '6nm+ / 4nm Ready',
-    runtime: 'cloud',
-    family: 'qwen',
-    freeOnlineAvailable: true,
-    hfRepo: 'onnx-community/Qwen2.5-1.5B-Instruct',
-    ollamaTag: 'qwen2.5:1.5b',
-    summary:
-      'Balanced 1.5B open-source model strong at English fluency coaching and structured replies.',
-    smartphoneReady: true,
-  },
-  {
-    id: 'phi35-mini-free',
-    name: 'Phi-3.5 Mini Instruct',
-    provider: 'Microsoft MIT Open Source',
-    params: '3.8B Q4',
-    sizeLabel: 'Free Cloud / ~2.1 GB Q4',
-    minRamGb: 6,
-    chipsetNote: '4nm Flagship Ready',
-    runtime: 'cloud',
-    family: 'phi',
-    freeOnlineAvailable: true,
-    hfRepo: 'onnx-community/Phi-3.5-mini-instruct-onnx-web',
-    ollamaTag: 'phi3.5',
-    summary:
-      'High-accuracy 4nm flagship smartphone & desktop model with MIT open-source licensing.',
-    smartphoneReady: true,
-  },
-  {
-    id: 'smollm2-1.7b-edge',
-    name: 'SmolLM2 1.7B Instruct',
-    provider: 'Hugging Face Apache 2.0',
-    params: '1.7B',
-    sizeLabel: 'Free Cloud / ~1.0 GB',
-    minRamGb: 3,
-    chipsetNote: '6nm+ Ready',
-    runtime: 'cloud',
-    family: 'smollm',
-    freeOnlineAvailable: true,
-    hfRepo: 'HuggingFaceTB/SmolLM2-1.7B-Instruct',
-    ollamaTag: 'smollm2:1.7b',
-    summary:
-      'Compact ~2B open model engineered for low-power mobile CPUs and local Ollama servers.',
+      'Compact open-weight model runnable via Google API, browser ONNX cache, or local Ollama.',
     smartphoneReady: true,
   },
   {
@@ -256,12 +97,16 @@ export const OPEN_SOURCE_MODEL_CATALOG: OpenSourceModelSpec[] = [
     params: '0.5B',
     sizeLabel: '~390 MB Cache',
     minRamGb: 2,
+    estimatedSizeMb: 390,
+    batteryImpact: 'low',
+    verificationStatus: 'verified',
     chipsetNote: 'Any 6nm+ Phone',
     runtime: 'webgpu',
     family: 'qwen',
     hfRepo: 'onnx-community/Qwen2.5-0.5B-Instruct',
+    ollamaTag: 'qwen2.5:0.5b',
     summary:
-      'Download once into browser IndexedDB cache and run offline inside mobile Chrome/Safari.',
+      'Download once into browser cache and run offline on mobile or desktop via WebGPU/WASM.',
     smartphoneReady: true,
   },
   {
@@ -271,28 +116,249 @@ export const OPEN_SOURCE_MODEL_CATALOG: OpenSourceModelSpec[] = [
     params: '0.36B',
     sizeLabel: '~260 MB Cache',
     minRamGb: 2,
+    estimatedSizeMb: 260,
+    batteryImpact: 'low',
+    verificationStatus: 'verified',
     chipsetNote: 'Any Phone',
     runtime: 'webgpu',
     family: 'smollm',
     hfRepo: 'HuggingFaceTB/SmolLM2-360M-Instruct',
+    ollamaTag: 'smollm2:360m',
     summary:
-      'Ultra-compact open model built to run smoothly offline even on entry-level 6nm/8nm phones.',
+      'Ultra-compact open model built to run offline on entry-level hardware with low battery draw.',
     smartphoneReady: true,
   },
   {
     id: 'offline-core',
     name: 'DeepSeek 2B · S.H.A.M.I.A. Offline Core',
-    provider: 'DeepSeek-R1 2B Engine / Built-In',
-    params: '2B Distill / 0 MB Instant',
+    provider: 'Built-In Rule Engine / Optional DeepSeek-R1 1.5B',
+    params: 'Rule Engine (0 MB) / Optional 1.5B ONNX',
     sizeLabel: '0 MB Instant · Optional ~1.0 GB Q4',
     minRamGb: 1,
-    chipsetNote: 'Any Device (6nm+ / 4nm Ready)',
+    estimatedSizeMb: 0,
+    batteryImpact: 'low',
+    verificationStatus: 'verified',
+    chipsetNote: 'Any Device',
     runtime: 'built-in',
     family: 'deepseek',
     hfRepo: 'onnx-community/DeepSeek-R1-Distill-Qwen-1.5B-ONNX',
     ollamaTag: 'deepseek-r1:1.5b',
     summary:
-      'DeepSeek 2B-class offline edition: instant 0 MB engine for phone controls, alarms, tasks, English tips & breathing, plus one-tap DeepSeek Q4 offline browser cache.',
+      'Deterministic local rule engine (not an LLM) for device controls, math, alarms, tasks, and notes. Optional DeepSeek-R1 1.5B ONNX weights available for real on-device generation.',
+    smartphoneReady: true,
+  },
+  {
+    id: 'qwen3-8b-chinese',
+    name: 'Qwen 3 8B (Chinese Open Weight)',
+    provider: 'Alibaba Apache 2.0',
+    params: '8B',
+    sizeLabel: 'API / ~4.8 GB Q4 Ollama',
+    minRamGb: 8,
+    estimatedSizeMb: 4800,
+    batteryImpact: 'high',
+    verificationStatus: 'experimental',
+    chipsetNote: '8GB+ RAM · Ollama/API',
+    runtime: 'cloud',
+    family: 'qwen',
+    freeOnlineAvailable: true,
+    ollamaTag: 'qwen3:8b',
+    summary:
+      '8B reasoning model via NVIDIA NIM, HuggingFace Router, OpenRouter, or local Ollama (not verified for browser ONNX).',
+    smartphoneReady: true,
+  },
+  {
+    id: 'qwen3-4b-edge',
+    name: 'Qwen 3 4B (Phone Efficiency)',
+    provider: 'Alibaba Apache 2.0',
+    params: '4B',
+    sizeLabel: 'API / ~2.4 GB Q4',
+    minRamGb: 4,
+    estimatedSizeMb: 2400,
+    batteryImpact: 'medium',
+    verificationStatus: 'experimental',
+    chipsetNote: '4GB+ RAM · ONNX/Ollama',
+    runtime: 'cloud',
+    family: 'qwen',
+    freeOnlineAvailable: true,
+    hfRepo: 'onnx-community/Qwen3-4B-ONNX',
+    ollamaTag: 'qwen3:4b',
+    summary:
+      'Compact 4B open-weight model suited for mid-to-flagship devices via ONNX, Ollama, or API key.',
+    smartphoneReady: true,
+  },
+  {
+    id: 'minicpm-o-26',
+    name: 'MiniCPM-o 2.6 8B (Voice AI)',
+    provider: 'OpenBMB Tsinghua Open Source',
+    params: '8B',
+    sizeLabel: 'API / ~4.9 GB Q4 Ollama',
+    minRamGb: 8,
+    estimatedSizeMb: 4900,
+    batteryImpact: 'high',
+    verificationStatus: 'experimental',
+    chipsetNote: '8GB+ RAM · Ollama/HF',
+    runtime: 'cloud',
+    family: 'minicpm',
+    freeOnlineAvailable: true,
+    ollamaTag: 'minicpm-o2.6',
+    summary:
+      'Experimental 8B spoken-dialogue model requiring HuggingFace token or local Ollama.',
+    smartphoneReady: true,
+  },
+  {
+    id: 'glm-4-9b',
+    name: 'GLM-4 9B Chat (Zhipu Open)',
+    provider: 'Zhipu AI Apache 2.0',
+    params: '9B',
+    sizeLabel: 'API / ~5.3 GB Q4 Ollama',
+    minRamGb: 8,
+    estimatedSizeMb: 5300,
+    batteryImpact: 'high',
+    verificationStatus: 'experimental',
+    chipsetNote: '8GB+ RAM · Ollama/API',
+    runtime: 'cloud',
+    family: 'glm',
+    freeOnlineAvailable: true,
+    ollamaTag: 'glm4:9b',
+    summary:
+      'Experimental 9B model for reasoning and coding; requires API key or Termux/desktop Ollama.',
+    smartphoneReady: true,
+  },
+  {
+    id: 'nemotron-nano-8b',
+    name: 'NVIDIA Nemotron Nano 8B',
+    provider: 'NVIDIA Open Model License',
+    params: '8B',
+    sizeLabel: 'NVIDIA NIM / HF / ~4.7 GB Ollama',
+    minRamGb: 8,
+    estimatedSizeMb: 4700,
+    batteryImpact: 'high',
+    verificationStatus: 'experimental',
+    chipsetNote: '8GB+ RAM · Ollama/NIM',
+    runtime: 'cloud',
+    family: 'nemotron',
+    freeOnlineAvailable: true,
+    ollamaTag: 'nemotron-mini',
+    summary:
+      'NVIDIA open-weight 8B model via NVIDIA NIM, HuggingFace Router, OpenRouter, or local Ollama.',
+    smartphoneReady: true,
+  },
+  {
+    id: 'nemotron-mini-4b',
+    name: 'NVIDIA Nemotron Mini 4B',
+    provider: 'NVIDIA Open Model License',
+    params: '4B',
+    sizeLabel: 'NVIDIA NIM / HF / ~2.3 GB Ollama',
+    minRamGb: 4,
+    estimatedSizeMb: 2300,
+    batteryImpact: 'medium',
+    verificationStatus: 'experimental',
+    chipsetNote: '4GB+ RAM · Ollama/NIM',
+    runtime: 'cloud',
+    family: 'nemotron',
+    freeOnlineAvailable: true,
+    ollamaTag: 'nemotron-mini:4b',
+    summary:
+      'Pruned 4B NVIDIA model via NVIDIA NIM, HuggingFace Router, OpenRouter, or local Ollama.',
+    smartphoneReady: true,
+  },
+  {
+    id: 'gpt-oss-20b-free',
+    name: 'GPT-OSS 20B (Open Weights)',
+    provider: 'OpenAI Apache 2.0',
+    params: '20B MoE',
+    sizeLabel: 'API / ~13 GB Ollama',
+    minRamGb: 16,
+    estimatedSizeMb: 13000,
+    batteryImpact: 'high',
+    verificationStatus: 'experimental',
+    chipsetNote: '16GB+ Local / API',
+    runtime: 'cloud',
+    family: 'gpt-oss',
+    freeOnlineAvailable: true,
+    ollamaTag: 'gpt-oss:20b',
+    summary:
+      '20B MoE open-weight model; requires API key or 16GB+ RAM desktop Ollama.',
+    smartphoneReady: false,
+  },
+  {
+    id: 'llama-32-free',
+    name: 'Llama 3.2 1B Instruct',
+    provider: 'Meta Open Source',
+    params: '1.2B',
+    sizeLabel: 'API / ~780 MB Q4',
+    minRamGb: 2,
+    estimatedSizeMb: 780,
+    batteryImpact: 'low',
+    verificationStatus: 'experimental',
+    chipsetNote: '2GB+ RAM · ONNX/Ollama',
+    runtime: 'cloud',
+    family: 'llama',
+    freeOnlineAvailable: true,
+    hfRepo: 'onnx-community/Llama-3.2-1B-Instruct-q4f16',
+    ollamaTag: 'llama3.2:1b',
+    summary:
+      'Compact 1B Meta model via API key, browser ONNX cache, or local Ollama.',
+    smartphoneReady: true,
+  },
+  {
+    id: 'qwen25-1.5b-edge',
+    name: 'Qwen 2.5 1.5B Instruct',
+    provider: 'Alibaba Apache 2.0',
+    params: '1.5B',
+    sizeLabel: 'API / ~980 MB Q4',
+    minRamGb: 3,
+    estimatedSizeMb: 980,
+    batteryImpact: 'low',
+    verificationStatus: 'experimental',
+    chipsetNote: '3GB+ RAM · ONNX/Ollama',
+    runtime: 'cloud',
+    family: 'qwen',
+    freeOnlineAvailable: true,
+    hfRepo: 'onnx-community/Qwen2.5-1.5B-Instruct',
+    ollamaTag: 'qwen2.5:1.5b',
+    summary:
+      '1.5B open-weight model for structured replies via ONNX, Ollama, or API.',
+    smartphoneReady: true,
+  },
+  {
+    id: 'phi35-mini-free',
+    name: 'Phi-3.5 Mini Instruct',
+    provider: 'Microsoft MIT Open Source',
+    params: '3.8B Q4',
+    sizeLabel: 'API / ~2.1 GB Q4',
+    minRamGb: 6,
+    estimatedSizeMb: 2100,
+    batteryImpact: 'medium',
+    verificationStatus: 'experimental',
+    chipsetNote: '6GB+ RAM · ONNX/Ollama',
+    runtime: 'cloud',
+    family: 'phi',
+    freeOnlineAvailable: true,
+    hfRepo: 'onnx-community/Phi-3.5-mini-instruct-onnx-web',
+    ollamaTag: 'phi3.5',
+    summary:
+      '3.8B MIT-licensed reasoning model via API key, ONNX, or local Ollama.',
+    smartphoneReady: true,
+  },
+  {
+    id: 'smollm2-1.7b-edge',
+    name: 'SmolLM2 1.7B Instruct',
+    provider: 'Hugging Face Apache 2.0',
+    params: '1.7B',
+    sizeLabel: 'API / ~1.0 GB',
+    minRamGb: 3,
+    estimatedSizeMb: 1000,
+    batteryImpact: 'low',
+    verificationStatus: 'experimental',
+    chipsetNote: '3GB+ RAM · ONNX/Ollama',
+    runtime: 'cloud',
+    family: 'smollm',
+    freeOnlineAvailable: true,
+    hfRepo: 'HuggingFaceTB/SmolLM2-1.7B-Instruct',
+    ollamaTag: 'smollm2:1.7b',
+    summary:
+      'Compact 1.7B open model tuned for low-power CPUs and local Ollama servers.',
     smartphoneReady: true,
   },
 ];
@@ -306,7 +372,7 @@ export const OPEN_SOURCE_VOICE_MODELS: OfflineVoiceModelSpec[] = [
     sizeLabel: '~45 MB Cache',
     minRamGb: 1,
     hfRepo: 'onnx-community/whisper-tiny.en',
-    summary: 'Transcribes your spoken voice locally 100% offline inside the browser.',
+    summary: 'Transcribes spoken voice locally inside the browser.',
   },
   {
     id: 'whisper-base-en',
@@ -316,7 +382,7 @@ export const OPEN_SOURCE_VOICE_MODELS: OfflineVoiceModelSpec[] = [
     sizeLabel: '~85 MB Cache',
     minRamGb: 2,
     hfRepo: 'onnx-community/whisper-base.en',
-    summary: 'Higher-accuracy offline English speech recognition for diverse accents.',
+    summary: 'Higher-accuracy offline English speech recognition.',
   },
   {
     id: 'whisper-small-en',
@@ -326,7 +392,7 @@ export const OPEN_SOURCE_VOICE_MODELS: OfflineVoiceModelSpec[] = [
     sizeLabel: '~240 MB Cache',
     minRamGb: 4,
     hfRepo: 'onnx-community/whisper-small.en',
-    summary: 'Flagship phone offline voice recognition accuracy for lectures, terms, and conversation.',
+    summary: 'High-accuracy local speech recognition for lectures and technical terms.',
   },
   {
     id: 'kokoro-82m-tts',
@@ -336,7 +402,7 @@ export const OPEN_SOURCE_VOICE_MODELS: OfflineVoiceModelSpec[] = [
     sizeLabel: '~85 MB Cache',
     minRamGb: 2,
     hfRepo: 'onnx-community/Kokoro-82M-v1.0-ONNX',
-    summary: 'Natural human-sounding neural voice output cached and synthesized completely offline.',
+    summary: 'Local neural voice synthesis cached inside the browser.',
   },
 ];
 
@@ -350,13 +416,13 @@ export const DEFAULT_PERMISSION_RULES: PermissionRule[] = [
   {
     capability: 'open_app',
     label: 'App Launcher',
-    description: 'Open external apps and web destinations (Spotify, Maps, Calendar, Gmail).',
+    description: 'Open allowlisted web destinations (Spotify, Maps, Calendar, Gmail, GitHub).',
     policy: 'ask',
   },
   {
     capability: 'device_control',
-    label: 'Phone Hardware Controls',
-    description: 'Toggle Wi-Fi, Bluetooth, Do Not Disturb, Flashlight, and Screen Brightness.',
+    label: 'Device Controls',
+    description: 'Toggle Wi-Fi, Bluetooth, Do Not Disturb, Flashlight, and Brightness.',
     policy: 'ask',
   },
   {
@@ -373,14 +439,14 @@ export const DEFAULT_PERMISSION_RULES: PermissionRule[] = [
   },
   {
     capability: 'manage_memory',
-    label: 'Tasks & Notes Memory',
-    description: 'Save priorities, notes, and clear completed items in local storage.',
+    label: 'Tasks, Notes & Memory',
+    description: 'Save priorities, notes, and long-term memory facts in local storage.',
     policy: 'always',
   },
   {
     capability: 'microphone',
     label: 'Voice Microphone',
-    description: 'Capture spoken commands via browser Speech Recognition.',
+    description: 'Capture spoken commands via browser Speech Recognition or Whisper ONNX.',
     policy: 'ask',
   },
 ];
@@ -405,16 +471,35 @@ export const INITIAL_TASKS: TaskItem[] = [
 export const INITIAL_NOTES: NoteItem[] = [
   {
     id: 'note-1',
-    content: 'All phone actions remain strictly gated behind your Permission Vault.',
+    content: 'All sensitive device actions are enforced at the executor layer by the Permission Vault.',
     createdAt: '2026-11-17T08:30:00.000Z',
+  },
+];
+
+export const INITIAL_MEMORY_FACTS: MemoryFact[] = [
+  {
+    id: 'mem-1',
+    key: 'Preferred Address',
+    value: 'Address user respectfully as Sir',
+    category: 'preference',
+    createdAt: '2026-11-17T08:30:00.000Z',
+    updatedAt: '2026-11-17T08:30:00.000Z',
+  },
+  {
+    id: 'mem-2',
+    key: 'Focus Areas',
+    value: 'Computer Science (Algorithms, OS), spoken English fluency, and local-first AI tools',
+    category: 'academic',
+    createdAt: '2026-11-17T08:30:00.000Z',
+    updatedAt: '2026-11-17T08:30:00.000Z',
   },
 ];
 
 export const MUSIC_TRACKS: MusicTrack[] = [
   {
     id: 'track-obsidian-focus',
-    title: 'Obsidian Atelier Resonance',
-    artist: 'S.H.A.M.I.A. Synth Core',
+    title: 'Deep Focus Resonance',
+    artist: 'S.H.A.M.I.A. Synth Engine',
     mood: 'focus',
     bpm: 92,
     baseFreq: 146.83,
@@ -422,8 +507,8 @@ export const MUSIC_TRACKS: MusicTrack[] = [
   },
   {
     id: 'track-midnight-drive',
-    title: 'Midnight Telemetry Pulse',
-    artist: 'S.H.A.M.I.A. Synth Core',
+    title: 'Steady Rhythm Pulse',
+    artist: 'S.H.A.M.I.A. Synth Engine',
     mood: 'energize',
     bpm: 112,
     baseFreq: 130.81,
@@ -432,7 +517,7 @@ export const MUSIC_TRACKS: MusicTrack[] = [
   {
     id: 'track-calm-horizon',
     title: 'Calm Horizon Breathing',
-    artist: 'S.H.A.M.I.A. Synth Core',
+    artist: 'S.H.A.M.I.A. Synth Engine',
     mood: 'calm',
     bpm: 64,
     baseFreq: 110.0,
@@ -456,7 +541,7 @@ export function addTaskItem(
   tasks: TaskItem[],
   title: string,
   priority: 'high' | 'normal' = 'normal',
-  id: string = `task-${Date.now()}`,
+  id: string = createSafeId('task'),
   createdAt: string = new Date().toISOString()
 ): TaskItem[] {
   const clean = title.trim();
@@ -475,7 +560,7 @@ export function clearCompletedTaskItems(tasks: TaskItem[]): TaskItem[] {
 export function addNoteItem(
   notes: NoteItem[],
   content: string,
-  id: string = `note-${Date.now()}`,
+  id: string = createSafeId('note'),
   createdAt: string = new Date().toISOString()
 ): NoteItem[] {
   const clean = content.trim();
@@ -487,11 +572,64 @@ export function deleteNoteItem(notes: NoteItem[], id: string): NoteItem[] {
   return notes.filter((n) => n.id !== id);
 }
 
+export function addMemoryFact(
+  facts: MemoryFact[],
+  key: string,
+  value: string,
+  category: MemoryFact['category'] = 'fact',
+  id: string = createSafeId('mem'),
+  nowIso: string = new Date().toISOString()
+): MemoryFact[] {
+  const cleanKey = key.trim();
+  const cleanVal = value.trim();
+  if (!cleanKey || !cleanVal) return facts;
+  const existingIdx = facts.findIndex((f) => f.key.toLowerCase() === cleanKey.toLowerCase());
+  if (existingIdx >= 0) {
+    return facts.map((f, idx) =>
+      idx === existingIdx ? { ...f, value: cleanVal, category, updatedAt: nowIso } : f
+    );
+  }
+  return [{ id, key: cleanKey, value: cleanVal, category, createdAt: nowIso, updatedAt: nowIso }, ...facts];
+}
+
+export function updateMemoryFact(
+  facts: MemoryFact[],
+  id: string,
+  patch: Partial<Pick<MemoryFact, 'key' | 'value' | 'category'>>,
+  nowIso: string = new Date().toISOString()
+): MemoryFact[] {
+  return facts.map((f) => {
+    if (f.id !== id) return f;
+    return {
+      ...f,
+      key: patch.key !== undefined ? patch.key.trim() || f.key : f.key,
+      value: patch.value !== undefined ? patch.value.trim() || f.value : f.value,
+      category: patch.category ?? f.category,
+      updatedAt: nowIso,
+    };
+  });
+}
+
+export function deleteMemoryFact(facts: MemoryFact[], id: string): MemoryFact[] {
+  return facts.filter((f) => f.id !== id);
+}
+
+export function searchMemoryFacts(facts: MemoryFact[], query: string): MemoryFact[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return facts;
+  return facts.filter(
+    (f) =>
+      f.key.toLowerCase().includes(q) ||
+      f.value.toLowerCase().includes(q) ||
+      f.category.toLowerCase().includes(q)
+  );
+}
+
 export function addAlarmItem(
   alarms: AlarmItem[],
   label: string,
   triggerAt: number,
-  id: string = `alarm-${Date.now()}`
+  id: string = createSafeId('alarm')
 ): AlarmItem[] {
   return [...alarms, { id, label, triggerAt, triggered: false }];
 }
@@ -559,7 +697,7 @@ export function addRoutineItem(
   timeLabel: string,
   title: string,
   category: RoutineItem['category'] = 'study',
-  id: string = `routine-${Date.now()}`
+  id: string = createSafeId('routine')
 ): RoutineItem[] {
   const cleanTitle = title.trim();
   if (!cleanTitle) return items;
@@ -589,7 +727,7 @@ export function addSyllabusItem(
   courseTitle: string,
   topic: string,
   examNote?: string,
-  id: string = `syl-${Date.now()}`
+  id: string = createSafeId('syl')
 ): SyllabusItem[] {
   const cleanCourse = courseTitle.trim();
   const cleanTopic = topic.trim();
@@ -613,4 +751,26 @@ export function toggleSyllabusItem(items: SyllabusItem[], id: string): SyllabusI
 
 export function deleteSyllabusItem(items: SyllabusItem[], id: string): SyllabusItem[] {
   return items.filter((s) => s.id !== id);
+}
+
+export function createDataExportPayload(snapshot: {
+  identity: UserIdentityProfile;
+  tasks: TaskItem[];
+  notes: NoteItem[];
+  alarms: AlarmItem[];
+  routine: RoutineItem[];
+  syllabus: SyllabusItem[];
+  memoryFacts: MemoryFact[];
+  permissions: PermissionRule[];
+}): string {
+  return JSON.stringify(
+    {
+      exportedAt: new Date().toISOString(),
+      schemaVersion: 2,
+      app: SYSTEM_NAME,
+      ...snapshot,
+    },
+    null,
+    2
+  );
 }

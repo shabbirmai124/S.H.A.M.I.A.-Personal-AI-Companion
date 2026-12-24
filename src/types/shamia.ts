@@ -4,6 +4,8 @@ export type ShamiaVoiceGender = 'female' | 'male';
 
 export type AIEngineTier = 'offline-core' | 'webgpu-local' | 'ollama-local' | 'cloud-free';
 
+export type BatteryImpactClass = 'low' | 'medium' | 'high';
+
 export type PermissionCapability =
   | 'dial_contact'
   | 'open_app'
@@ -52,6 +54,9 @@ export interface OpenSourceModelSpec {
   params: string;
   sizeLabel: string;
   minRamGb: number;
+  estimatedSizeMb?: number;
+  batteryImpact?: BatteryImpactClass;
+  verificationStatus?: 'verified' | 'experimental';
   chipsetNote?: string;
   runtime: 'built-in' | 'webgpu' | 'ollama' | 'cloud';
   hfRepo?: string;
@@ -112,6 +117,9 @@ export interface CoachingTip {
 export interface GroundingLink {
   title: string;
   uri: string;
+  source?: string;
+  snippet?: string;
+  index?: number;
 }
 
 export type ModelExecutionProvider =
@@ -135,6 +143,41 @@ export interface ModelExecutionProvenance {
   verificationNote: string;
 }
 
+export interface AgentStepTrace {
+  step: number;
+  phase: 'plan' | 'tool_call' | 'observe' | 'reflect' | 'final';
+  summary: string;
+  toolName?: string;
+  argsJson?: string;
+  status?: 'ok' | 'error' | 'blocked' | 'pending-approval' | 'retried';
+  observation?: string;
+  durationMs?: number;
+}
+
+export interface AgentTrace {
+  plan: string;
+  steps: AgentStepTrace[];
+  toolCallCount: number;
+  maxToolCalls: number;
+  retries: number;
+  stoppedReason?: 'completed' | 'max-steps' | 'aborted' | 'timeout' | 'awaiting-permission' | 'error';
+}
+
+export interface ResponseMetrics {
+  elapsedMs: number;
+  approxTokens: number;
+  tokensPerSec?: number;
+}
+
+export interface MemoryFact {
+  id: string;
+  key: string;
+  value: string;
+  category: 'preference' | 'fact' | 'academic' | 'personal';
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface HudMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -150,10 +193,14 @@ export interface HudMessage {
     | 'permission-gate';
   modelLabel?: string;
   provenance?: ModelExecutionProvenance;
+  agentTrace?: AgentTrace;
+  metrics?: ResponseMetrics;
   pendingAction?: PendingAction;
   coachingTip?: CoachingTip;
   showBreathingTool?: boolean;
   groundingLinks?: GroundingLink[];
+  isError?: boolean;
+  retryPrompt?: string;
 }
 
 export interface TaskItem {
@@ -212,5 +259,3 @@ export type CoreVisualState =
   | 'awaiting-permission';
 
 export type VoicePersona = 'female' | 'male';
-
-

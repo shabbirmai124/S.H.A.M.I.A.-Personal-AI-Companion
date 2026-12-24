@@ -47,26 +47,26 @@ export function BreathingGuide() {
   return (
     <div
       aria-label="Guided breathing exercise"
-      className="rounded-xl bg-[#090D12] border border-white/[0.08] p-3 flex flex-col gap-2.5"
+      className="rounded-xl bg-surface-elevated border border-outline p-4 flex flex-col gap-2"
     >
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-xs font-medium text-[#E8EEF3]">
-          <Wind className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" aria-hidden="true" />
+        <div className="flex items-center gap-2 text-xs font-semibold text-on-surface">
+          <Wind className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
           <span>4-4-6 Calm Breathing</span>
         </div>
         <button
           type="button"
           onClick={handleToggle}
-          className="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium bg-[#38BDF8]/15 text-[#7DD3FC] hover:bg-[#38BDF8]/25 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          className="min-h-[40px] px-3 py-2 rounded-lg text-xs font-semibold bg-primary-container text-primary-hover hover:opacity-90 transition-opacity flex items-center gap-1.5 whitespace-nowrap shrink-0"
         >
           {active ? (
             <>
-              <Square className="w-3 h-3" aria-hidden="true" />
+              <Square className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Stop</span>
             </>
           ) : (
             <>
-              <Play className="w-3 h-3" aria-hidden="true" />
+              <Play className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Begin</span>
             </>
           )}
@@ -74,15 +74,19 @@ export function BreathingGuide() {
       </div>
 
       {active ? (
-        <div className="flex items-center justify-between bg-[#06080C] rounded-lg px-3 py-2 border border-white/[0.07]">
-          <span className="text-xs text-[#E8EEF3] font-medium">{currentPhase.label}</span>
-          <span className="font-mono-tabular text-sm font-semibold text-[#38BDF8]">
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center justify-between bg-bg rounded-lg px-3 py-2 border border-outline"
+        >
+          <span className="text-xs text-on-surface font-medium">{currentPhase.label}</span>
+          <span className="font-mono-tabular text-sm font-semibold text-primary">
             {remaining}s
           </span>
         </div>
       ) : (
-        <p className="text-[11px] text-[#94A3B8] leading-relaxed">
-          Tap Begin for a 60-second slow breathing reset whenever stress rises.
+        <p className="text-xs text-on-surface-muted leading-relaxed">
+          Tap Begin for a slow 4-4-6 breathing reset.
         </p>
       )}
     </div>

@@ -16,98 +16,98 @@ export const MODEL_DISTINCT_PROFILES: Record<
 > = {
   'gemma-4-free': {
     displayName: 'Gemma 4 · Real-Time Search',
-    architectureNote: 'Google Gemma 4 Open-Weight + Live Google Search Grounding',
+    architectureNote: 'Google Gemma 4 Open-Weight + Optional Web Search',
     styleInstruction:
-      'MODEL IDENTITY [Gemma 4 · Real-Time Search]: Answer with crisp Google-grounded factual synthesis, citing concrete processor specs, dates, or numbers first.',
+      'MODEL IDENTITY [Gemma 4]: Answer with crisp grounded facts, citing [1], [2] markers when web context is provided.',
     temperature: 0.35,
   },
   'qwen3-8b-chinese': {
     displayName: 'Qwen 3 8B (Alibaba Open Weight)',
     architectureNote: 'Alibaba Qwen 3 8B Flagship Under-10B Reasoning Architecture',
     styleInstruction:
-      'MODEL IDENTITY [Qwen 3 8B]: Answer with structured analytical precision (Key Insight -> Technical Detail -> Practical Takeaway), excelling at science, coding, and syllabus study.',
+      'MODEL IDENTITY [Qwen 3 8B]: Answer with structured analytical precision (Key Insight -> Technical Detail -> Practical Takeaway).',
     temperature: 0.3,
   },
   'qwen3-4b-edge': {
     displayName: 'Qwen 3 4B (Phone Efficiency)',
-    architectureNote: 'Alibaba Qwen 3 4B Compact 4nm/6nm Edge Architecture',
+    architectureNote: 'Alibaba Qwen 3 4B Compact Edge Architecture',
     styleInstruction:
-      'MODEL IDENTITY [Qwen 3 4B]: Answer with ultra-compact, high-density bullet points optimized for fast mobile reading.',
+      'MODEL IDENTITY [Qwen 3 4B]: Answer with compact, high-density bullet points suited for mobile reading.',
     temperature: 0.4,
   },
   'minicpm-o-26': {
     displayName: 'MiniCPM-o 2.6 8B (Voice AI)',
-    architectureNote: 'OpenBMB Tsinghua MiniCPM-o 2.6 Omni-Modal Spoken Dialogue Engine',
+    architectureNote: 'OpenBMB Tsinghua MiniCPM-o 2.6 Spoken Dialogue Engine',
     styleInstruction:
-      'MODEL IDENTITY [MiniCPM-o 2.6 8B]: Answer in a warm, natural spoken-dialogue cadence designed to be heard aloud clearly by both native and non-native English listeners.',
+      'MODEL IDENTITY [MiniCPM-o 2.6 8B]: Answer in a warm, natural spoken-dialogue cadence easy to hear aloud.',
     temperature: 0.55,
   },
   'glm-4-9b': {
     displayName: 'GLM-4 9B Chat (Zhipu Open)',
     architectureNote: 'Zhipu AI GLM-4 9B Bilingual & Academic Reasoning Model',
     styleInstruction:
-      'MODEL IDENTITY [GLM-4 9B Chat]: Answer with university-level academic clarity, step-by-step derivations, and structured comparisons.',
+      'MODEL IDENTITY [GLM-4 9B Chat]: Answer with university-level clarity and step-by-step derivations.',
     temperature: 0.3,
   },
   'nemotron-nano-8b': {
-    displayName: 'NVIDIA Nemotron Nano 8B (Open Weights)',
-    architectureNote: 'NVIDIA Llama-3.1-Nemotron-Nano-8B-v1 Open-Weight Reasoning Architecture',
+    displayName: 'NVIDIA Nemotron Nano 8B',
+    architectureNote: 'NVIDIA Llama-3.1-Nemotron-Nano-8B-v1 Open-Weight Architecture',
     styleInstruction:
-      'MODEL IDENTITY [NVIDIA Nemotron Nano 8B]: Answer with rigorous engineering and STEM clarity, clear step-by-step reasoning, and actionable technical depth.',
+      'MODEL IDENTITY [NVIDIA Nemotron Nano 8B]: Answer with rigorous engineering clarity and actionable steps.',
     temperature: 0.3,
   },
   'nemotron-mini-4b': {
-    displayName: 'NVIDIA Nemotron Mini 4B (Mobile Edge)',
-    architectureNote: 'NVIDIA Nemotron-Mini-4B-Instruct Pruned & Distilled Edge Architecture',
+    displayName: 'NVIDIA Nemotron Mini 4B',
+    architectureNote: 'NVIDIA Nemotron-Mini-4B-Instruct Edge Architecture',
     styleInstruction:
-      'MODEL IDENTITY [NVIDIA Nemotron Mini 4B]: Answer with crisp, well-organized, high-accuracy explanations tailored for fast mobile comprehension.',
+      'MODEL IDENTITY [NVIDIA Nemotron Mini 4B]: Answer with concise, well-organized technical explanations.',
     temperature: 0.35,
   },
   'gpt-oss-20b-free': {
     displayName: 'GPT-OSS 20B (Open Weights)',
     architectureNote: 'OpenAI GPT-OSS 20B Apache-2.0 Mixture-of-Experts Architecture',
     styleInstruction:
-      'MODEL IDENTITY [GPT-OSS 20B]: Answer with deep 20-billion-parameter executive reasoning, nuance, and comprehensive coverage.',
+      'MODEL IDENTITY [GPT-OSS 20B]: Answer with thorough reasoning, trade-offs, and clear structure.',
     temperature: 0.45,
   },
   'gemma-3-free': {
     displayName: 'Gemma 3 · Open Weights',
-    architectureNote: 'Google Gemma 3 4B Instruction-Tuned Open Weights',
+    architectureNote: 'Google Gemma 3 Instruction-Tuned Open Weights',
     styleInstruction:
-      'MODEL IDENTITY [Gemma 3 4B]: Answer with direct, balanced everyday assistant clarity.',
+      'MODEL IDENTITY [Gemma 3]: Answer with direct, balanced clarity.',
     temperature: 0.5,
   },
   'llama-32-free': {
     displayName: 'Llama 3.2 1B Instruct',
     architectureNote: 'Meta Llama 3.2 1.2B Mobile-First Edge Transformer',
     styleInstruction:
-      'MODEL IDENTITY [Llama 3.2 1B]: Answer in fast, punchy 1-2 sentence mobile-first responses.',
+      'MODEL IDENTITY [Llama 3.2 1B]: Answer in fast, concise 1-3 sentence responses.',
     temperature: 0.5,
   },
   'qwen25-1.5b-edge': {
     displayName: 'Qwen 2.5 1.5B Instruct',
-    architectureNote: 'Alibaba Qwen 2.5 1.5B Compact Fluency & Instruction Model',
+    architectureNote: 'Alibaba Qwen 2.5 1.5B Compact Instruction Model',
     styleInstruction:
-      'MODEL IDENTITY [Qwen 2.5 1.5B]: Focus on clear English phrasing, vocabulary simplicity, and practical action steps.',
+      'MODEL IDENTITY [Qwen 2.5 1.5B]: Focus on clear English phrasing and practical action steps.',
     temperature: 0.45,
   },
   'phi35-mini-free': {
     displayName: 'Phi-3.5 Mini Instruct (3.8B)',
-    architectureNote: 'Microsoft Phi-3.5 Mini 3.8B MIT Textbook-Dense Reasoning Model',
+    architectureNote: 'Microsoft Phi-3.5 Mini 3.8B MIT Reasoning Model',
     styleInstruction:
-      'MODEL IDENTITY [Phi-3.5 Mini 3.8B]: Answer like a concise textbook mentor with clear definitions and logical steps.',
+      'MODEL IDENTITY [Phi-3.5 Mini 3.8B]: Answer like a concise textbook mentor with clear definitions.',
     temperature: 0.3,
   },
   'smollm2-1.7b-edge': {
     displayName: 'SmolLM2 1.7B Instruct',
-    architectureNote: 'HuggingFaceTB SmolLM2 1.7B On-Device CPU/WebGPU Model',
+    architectureNote: 'HuggingFaceTB SmolLM2 1.7B Edge Model',
     styleInstruction:
-      'MODEL IDENTITY [SmolLM2 1.7B]: Provide lightweight, direct, zero-fluff answers.',
+      'MODEL IDENTITY [SmolLM2 1.7B]: Provide lightweight, direct answers.',
     temperature: 0.45,
   },
   'qwen25-0.5b-webgpu': {
     displayName: 'Qwen 2.5 0.5B (Offline Cache)',
-    architectureNote: 'Alibaba Qwen 2.5 0.5B Ultra-Light Browser WebGPU Model',
+    architectureNote: 'Alibaba Qwen 2.5 0.5B Browser WebGPU Model',
     styleInstruction:
       'MODEL IDENTITY [Qwen 2.5 0.5B]: Give short, immediate, single-paragraph answers.',
     temperature: 0.4,
@@ -121,9 +121,9 @@ export const MODEL_DISTINCT_PROFILES: Record<
   },
   'offline-core': {
     displayName: 'DeepSeek 2B · S.H.A.M.I.A. Offline Core',
-    architectureNote: 'DeepSeek-R1 2B Distill Local Reasoning & Device Control Engine',
+    architectureNote: 'Deterministic Local Rule Engine & Optional DeepSeek-R1 1.5B ONNX',
     styleInstruction:
-      'MODEL IDENTITY [DeepSeek 2B · Offline Core]: Combine fast reasoning with direct phone control, routine planning, and offline resilience.',
+      'MODEL IDENTITY [Offline Core]: Be honest about capabilities and prioritize deterministic local tools.',
     temperature: 0.3,
   },
 };
@@ -136,7 +136,8 @@ export function buildShamiaSystemInstruction(
   routineSummary: string[] = [],
   syllabusSummary: string[] = [],
   activeModelId = 'gemma-4-free',
-  activeModelLabel = 'Gemma 4'
+  activeModelLabel = 'Gemma 4',
+  memoryFactsSummary: string[] = []
 ): string {
   const addressAs = identity.addressAs.trim() || 'Sir';
   const fullName = identity.fullName.trim() || 'Md Shabbir Mia';
@@ -157,35 +158,40 @@ export function buildShamiaSystemInstruction(
     routineSummary.length > 0 ? routineSummary.slice(0, 6).join('; ') : 'No routine blocks scheduled.';
   const activeSyllabusText =
     syllabusSummary.length > 0 ? syllabusSummary.slice(0, 6).join('; ') : 'No syllabus topics active.';
+  const memoryText =
+    memoryFactsSummary.length > 0
+      ? memoryFactsSummary.slice(0, 8).join('; ')
+      : 'No saved long-term memory facts.';
 
   const corePersona = [
-    `You are S.H.A.M.I.A. (Smart Human-aligned Assistant & Mindful Interactive Aid), created by and for ${fullName}.`,
-    `ACTIVE MODEL ENGINE: You are running strictly on "${profile.displayName}" (ID: "${activeModelId}" — ${profile.architectureNote}).`,
+    `You are S.H.A.M.I.A., a local-first personal agent built for ${fullName}.`,
+    `ACTIVE MODEL ENGINE: "${profile.displayName}" (ID: "${activeModelId}" — ${profile.architectureNote}).`,
     profile.styleInstruction,
-    `MODEL DISCLOSURE RULE: Do NOT mention or prefix your model name or model ID in normal responses. Answer the user's question directly, completely, and in detail. ONLY state your active model name ("${profile.displayName}", ID: "${activeModelId}") when the user explicitly asks which model they are using or what AI model you are.`,
-    `LANGUAGE RULE: Always respond in clear, natural English (unless the user explicitly writes their prompt in another language). Never switch to Chinese just because the model architecture originates from Alibaba, OpenBMB, or Zhipu.`,
-    `ADDRESS RULE: Address the user respectfully as "${addressAs}" (e.g., "At your service, ${addressAs}.").`,
-    'SEARCH SYNTHESIS RULE: When web search context is provided, synthesize facts into a clean, constructive, complete, and well-structured answer in your own words without repeating cut-off fragments or HTML artifacts.',
-    `Permissions: [${permissionSummary}]. Priorities: ${activeTasksText}. Routine: ${activeRoutineText}. Syllabus: ${activeSyllabusText}.`,
+    `MODEL DISCLOSURE RULE: Do NOT mention or prefix your model name or ID in normal responses. ONLY state your active model name ("${profile.displayName}", ID: "${activeModelId}") when explicitly asked which model is running.`,
+    `LANGUAGE RULE: Respond in clear, natural English unless the user writes in another language.`,
+    `ADDRESS RULE: Address the user respectfully as "${addressAs}".`,
+    `CITATION RULE: When numbered web search results ([1], [2], ...) are provided, cite every web-sourced claim inline using those exact bracket markers (e.g., [1]). Never invent citations.`,
+    `HONESTY RULE: Do not claim an action succeeded unless a tool call returned success or the user authorized it. If you cannot perform an action or lack valid arguments, ask clearly for clarification.`,
+    `Permissions: [${permissionSummary}]. Long-term Memory: ${memoryText}. Priorities: ${activeTasksText}. Routine: ${activeRoutineText}. Syllabus: ${activeSyllabusText}.`,
   ].join('\n');
 
   if (detectedIntent === 'english-tutor') {
     return [
       corePersona,
-      `Coach ${addressAs} in spoken/written English with encouraging, detailed explanations (3-4 clear sentences) and end with a follow-up question. If suggesting a grammar polish, append [COACH_TIP]{"correction":"...","naturalPhrase":"...","tip":"..."}[/COACH_TIP].`,
+      `Coach ${addressAs} in spoken/written English with encouraging explanations (3-4 clear sentences) and end with a follow-up question. If suggesting a grammar polish, append [COACH_TIP]{"correction":"...","naturalPhrase":"...","tip":"..."}[/COACH_TIP].`,
     ].join('\n\n');
   }
 
   if (detectedIntent === 'mental-support') {
     return [
       corePersona,
-      `Support ${addressAs} with calm, steady, empathetic perspective in 3-4 warm sentences.`,
+      `Support ${addressAs} with calm, steady, empathetic perspective in 3-4 clear sentences.`,
     ].join('\n\n');
   }
 
   return [
     corePersona,
-    'Provide complete, detailed, and well-structured answers with clear explanations, concrete examples, or step-by-step breakdowns so the response is never cut short.',
+    'Provide clear, well-structured, accurate answers with concrete examples or steps.',
   ].join('\n\n');
 }
 

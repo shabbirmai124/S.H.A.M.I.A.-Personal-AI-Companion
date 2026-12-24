@@ -1,16 +1,39 @@
-import { useMemo, useState, type FormEvent } from 'react';
-import { Check, Cpu, Download, Globe, Layers, Loader2, Mic, Plus, ShieldAlert, ShieldCheck, Smartphone, Volume2 } from 'lucide-react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  AlertTriangle,
+  BatteryCharging,
+  Check,
+  Cpu,
+  Download,
+  Globe,
+  Layers,
+  Loader2,
+  Mic,
+  Plus,
+  ShieldAlert,
+  ShieldCheck,
+  Smartphone,
+  Trash2,
+  Volume2,
+  X,
+} from 'lucide-react';
 import { OPEN_SOURCE_MODEL_CATALOG, OPEN_SOURCE_VOICE_MODELS } from '../lib/memoryStore';
 import { doesBackendModelMatch } from '../lib/modelVerification';
 import {
   browserModelRunner,
   detectDeviceHardware,
   fetchLocalOllamaModels,
+  isModelSafeForLocalInstall,
   loadCustomOpenSourceModels,
   offlineVoiceRunner,
   saveCustomOpenSourceModel,
 } from '../lib/openSourceEngine';
-import type { OfflineVoiceModelSpec, OpenSourceModelSpec, VoicePersona } from '../types/shamia';
+import type {
+  BatteryImpactClass,
+  OfflineVoiceModelSpec,
+  OpenSourceModelSpec,
+  VoicePersona,
+} from '../types/shamia';
 
 export interface ServerModelVerifyEntry {
   exactWeightsAvailableOnline: boolean;
@@ -36,7 +59,14 @@ interface OpenSourceModelHubProps {
   onToggleStrictModelMatch: (enabled: boolean) => void;
   onToggleEnsemble: (enabled: boolean) => void;
   onToggleEnsembleModel: (modelId: string) => void;
+  onFallbackNotice?: (reason: string) => void;
 }
+
+const BATTERY_LABEL: Record<BatteryImpactClass, { text: string; className: string }> = {
+  low: { text: 'Low battery', className: 'text-success' },
+  medium: { text: 'Med battery', className: 'text-warning' },
+  high: { text: 'High battery', className: 'text-error' },
+};
 
 export function OpenSourceModelHub({
   selectedModelId,
@@ -56,12 +86,16 @@ export function OpenSourceModelHub({
   onToggleStrictModelMatch,
   onToggleEnsemble,
   onToggleEnsembleModel,
+  onFallbackNotice,
 }: OpenSourceModelHubProps) {
   const hardware = useMemo(() => detectDeviceHardware(), []);
   const safeRamGb = hardware.effectiveRamGb;
   const [showAllCloudModels, setShowAllCloudModels] = useState(true);
   const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [statusIsError, setStatusIsError] = useState(false);
+  const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
   const [loadedBrowserId, setLoadedBrowserId] = useState<string | null>(() =>
     browserModelRunner.getLoadedModelId()
   );
@@ -82,57 +116,129 @@ export function OpenSourceModelHub({
   );
   const [customRepoInput, setCustomRepoInput] = useState('');
   const [ollamaTestState, setOllamaTestState] = useState<'idle' | 'testing' | 'ok' | 'fail'>('idle');
+  const downloadAbortRef = useRef<AbortController | null>(null);
 
   const allModels = useMemo(
     () => [...customModels, ...OPEN_SOURCE_MODEL_CATALOG],
     [customModels]
   );
 
-  // Hardware-first safety sorting: models matching device RAM appear first
+  // Hardware-first safety sorting: models passing 1.3x RAM headroom appear first
   const visibleModels = useMemo(() => {
     const sorted = [...allModels].sort((a, b) => {
-      const aSafe = a.minRamGb <= safeRamGb ? 0 : 1;
-      const bSafe = b.minRamGb <= safeRamGb ? 0 : 1;
+      const aSafe = isModelSafeForLocalInstall(a, hardware) ? 0 : 1;
+      const bSafe = isModelSafeForLocalInstall(b, hardware) ? 0 : 1;
       return aSafe - bSafe;
     });
     if (showAllCloudModels) return sorted;
-    return sorted.filter((m) => m.minRamGb <= safeRamGb || m.id === selectedModelId);
-  }, [allModels, safeRamGb, selectedModelId, showAllCloudModels]);
+    return sorted.filter(
+      (m) => isModelSafeForLocalInstall(m, hardware) || m.id === selectedModelId
+    );
+  }, [allModels, hardware, selectedModelId, showAllCloudModels]);
+
+  const handleCancelDownload = () => {
+    if (downloadAbortRef.current) {
+      downloadAbortRef.current.abort();
+      downloadAbortRef.current = null;
+    }
+    setDownloadProgress(null);
+    setDownloadingId(null);
+    setStatusIsError(false);
+    setStatusMessage('Download cancelled.');
+  };
 
   const handleLoadWebGpuModel = async (spec: OpenSourceModelSpec) => {
-    if (spec.minRamGb > safeRamGb) {
+    if (!isModelSafeForLocalInstall(spec, hardware)) {
+      setStatusIsError(true);
       setStatusMessage(
-        `Safety Guard: ${spec.name} requires ${spec.minRamGb}GB+ RAM. Using Free Cloud mode so your device never freezes.`
+        `OOM Guard: ${spec.name} requires ${spec.minRamGb} GB+ RAM headroom (detected ${safeRamGb} GB). Select a smaller model or connect Local Ollama.`
       );
-      onSelectModel(spec);
       return;
     }
+
+    if (downloadAbortRef.current) {
+      downloadAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    downloadAbortRef.current = controller;
+
+    setFallbackNotice(null);
+    setStatusIsError(false);
+    setDownloadingId(spec.id);
     setDownloadProgress(5);
     setStatusMessage(`Preparing ${spec.name}...`);
+
     try {
-      await browserModelRunner.loadModel(spec, (pct, msg) => {
-        setDownloadProgress(pct);
-        setStatusMessage(msg);
-      });
+      const result = await browserModelRunner.loadModel(
+        spec,
+        (pct, msg) => {
+          if (controller.signal.aborted) return;
+          setDownloadProgress(pct);
+          setStatusMessage(msg);
+        },
+        {
+          signal: controller.signal,
+          onFallbackNotice: (reason) => {
+            setFallbackNotice(reason);
+            onFallbackNotice?.(reason);
+          },
+        }
+      );
+      if (controller.signal.aborted) return;
       setLoadedBrowserId(spec.id);
       setInstalledIds(browserModelRunner.getInstalledModelIds());
       onSelectModel(spec);
       setDownloadProgress(null);
+      setDownloadingId(null);
+      setStatusMessage(
+        `${spec.name} active offline (${result.device.toUpperCase()}).`
+      );
     } catch (err: unknown) {
       setDownloadProgress(null);
+      setDownloadingId(null);
+      if (controller.signal.aborted) {
+        setStatusIsError(false);
+        setStatusMessage('Download cancelled.');
+        return;
+      }
+      setStatusIsError(true);
       setStatusMessage(
         err instanceof Error
           ? err.message
-          : 'Browser WebGPU download interrupted. Built-in Offline Core remains ready.'
+          : 'Browser ONNX download interrupted. Offline Core remains ready.'
+      );
+    } finally {
+      if (downloadAbortRef.current === controller) {
+        downloadAbortRef.current = null;
+      }
+    }
+  };
+
+  const handleUninstallModel = async (spec: OpenSourceModelSpec) => {
+    try {
+      await browserModelRunner.uninstallModel(spec.id);
+      setLoadedBrowserId(browserModelRunner.getLoadedModelId());
+      setInstalledIds(browserModelRunner.getInstalledModelIds());
+      setStatusIsError(false);
+      setStatusMessage(`Removed ${spec.name} from local cache tracking.`);
+    } catch (err) {
+      setStatusIsError(true);
+      setStatusMessage(
+        err instanceof Error ? err.message : 'Unable to uninstall model.'
       );
     }
   };
 
   const handleInstallVoiceModel = async (voice: OfflineVoiceModelSpec) => {
     if (voice.minRamGb > safeRamGb) {
-      setStatusMessage(`Safety Guard: ${voice.name} requires ${voice.minRamGb}GB+ RAM.`);
+      setStatusIsError(true);
+      setStatusMessage(
+        `OOM Guard: ${voice.name} requires ${voice.minRamGb} GB+ RAM (detected ${safeRamGb} GB).`
+      );
       return;
     }
+    setStatusIsError(false);
+    setDownloadingId(voice.id);
     setDownloadProgress(5);
     setStatusMessage(`Installing ${voice.name}...`);
     try {
@@ -144,8 +250,11 @@ export function OpenSourceModelHub({
       setActiveSttId(offlineVoiceRunner.getActiveSttId());
       setActiveTtsId(offlineVoiceRunner.getActiveTtsId());
       setDownloadProgress(null);
+      setDownloadingId(null);
     } catch (err: unknown) {
       setDownloadProgress(null);
+      setDownloadingId(null);
+      setStatusIsError(true);
       setStatusMessage(
         err instanceof Error
           ? err.message
@@ -154,95 +263,140 @@ export function OpenSourceModelHub({
     }
   };
 
+  const handleUninstallVoiceModel = async (voice: OfflineVoiceModelSpec) => {
+    await offlineVoiceRunner.uninstallVoiceModel(voice.id);
+    setInstalledVoiceIds(offlineVoiceRunner.getInstalledVoiceIds());
+    setActiveSttId(offlineVoiceRunner.getActiveSttId());
+    setActiveTtsId(offlineVoiceRunner.getActiveTtsId());
+    setStatusIsError(false);
+    setStatusMessage(`Uninstalled ${voice.name}.`);
+  };
+
   const handleAddCustomRepo = async (e: FormEvent) => {
     e.preventDefault();
     const clean = customRepoInput.trim();
-    if (!clean || !clean.includes('/')) {
-      setStatusMessage('Enter a Hugging Face repo path such as onnx-community/Qwen3-4B-ONNX.');
+    if (!clean) {
+      setStatusIsError(true);
+      setStatusMessage(
+        'Enter a Hugging Face repo path such as onnx-community/Qwen2.5-0.5B-Instruct.'
+      );
       return;
     }
-    const created = saveCustomOpenSourceModel(clean);
-    setCustomModels(loadCustomOpenSourceModels());
-    setCustomRepoInput('');
-    await handleLoadWebGpuModel(created);
+    try {
+      const created = saveCustomOpenSourceModel(clean);
+      setCustomModels(loadCustomOpenSourceModels());
+      setCustomRepoInput('');
+      setStatusIsError(false);
+      await handleLoadWebGpuModel(created);
+    } catch (err) {
+      setStatusIsError(true);
+      setStatusMessage(
+        err instanceof Error
+          ? err.message
+          : 'Invalid Hugging Face repository format.'
+      );
+    }
   };
 
   const handleCheckOllama = async () => {
     setOllamaTestState('testing');
-    const tags = await fetchLocalOllamaModels(ollamaUrl);
-    if (tags.length > 0) {
-      onUpdateLocalOllamaTags?.(tags);
-      setOllamaTestState('ok');
-      setStatusMessage(`Connected to Local Ollama (${tags.length} exact models detected).`);
-    } else {
-      try {
+    setStatusIsError(false);
+    try {
+      const tags = await fetchLocalOllamaModels(ollamaUrl);
+      if (tags.length > 0) {
+        onUpdateLocalOllamaTags?.(tags);
+        setOllamaTestState('ok');
+        setStatusMessage(
+          `Connected to Local Ollama (${tags.length} model tag${tags.length === 1 ? '' : 's'} detected).`
+        );
+      } else {
         const cleanBase = ollamaUrl.replace(/\/+$/, '');
-        const res = await fetch(`${cleanBase}/api/tags`, { signal: AbortSignal.timeout(3000) });
+        const res = await fetch(`${cleanBase}/api/tags`, {
+          signal: AbortSignal.timeout(3000),
+        });
         setOllamaTestState(res.ok ? 'ok' : 'fail');
-      } catch {
-        setOllamaTestState('fail');
+        if (!res.ok) {
+          setStatusMessage(`Ollama endpoint responded with HTTP ${res.status}.`);
+        }
       }
+    } catch {
+      setOllamaTestState('fail');
+      setStatusMessage(
+        'Ollama endpoint unreachable. Offline Core and configured cloud APIs remain available.'
+      );
     }
   };
 
   return (
     <div className="flex flex-col gap-3.5">
-      {/* Device Hardware & Safety Guard Readout */}
-      <div className="rounded-xl bg-[#090D12] border border-white/[0.07] p-3 flex flex-col gap-1.5">
+      {/* Device Hardware & OOM Guard Readout */}
+      <div className="rounded-xl bg-bg border border-outline p-3 flex flex-col gap-1.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#E8EEF3]">
-            <Smartphone className="w-3.5 h-3.5 text-[#38BDF8]" aria-hidden="true" />
-            <span>Device Safety &amp; Hardware</span>
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-on-surface">
+            <Smartphone className="w-4 h-4 text-primary" aria-hidden="true" />
+            <span>Device Hardware &amp; Safety</span>
           </span>
-          <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400 font-medium">
+          <span className="inline-flex items-center gap-1 text-[11px] text-success font-medium">
             <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>OOM Protected</span>
+            <span>1.3x RAM Guard</span>
           </span>
         </div>
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-[#94A3B8]">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] font-mono-tabular text-on-surface-muted">
           <span>RAM: {safeRamGb} GB</span>
           <span aria-hidden="true">·</span>
           <span>Cores: {hardware.cpuCores ?? 4}</span>
           <span aria-hidden="true">·</span>
-          <span>{hardware.webGpuAvailable ? 'WebGPU Ready' : 'WASM Safe Mode'}</span>
+          <span>{hardware.webGpuAvailable ? 'WebGPU Available' : 'CPU WASM Mode'}</span>
         </div>
       </div>
 
-      {/* Clear Human Voice Selector (Female / Male — Non-Native Friendly) */}
-      <div className="rounded-xl bg-[#090D12] border border-white/[0.07] p-3 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-[#E8EEF3]">
-          <Volume2 className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" aria-hidden="true" />
-          <span>Clear Natural Voice</span>
+      {/* Explicit GPU -> CPU Fallback Notice */}
+      {fallbackNotice && (
+        <div
+          role="status"
+          className="rounded-xl bg-warning-container border border-warning/40 p-3 text-xs text-on-surface flex items-start gap-2"
+        >
+          <AlertTriangle className="w-4 h-4 text-warning shrink-0 mt-0.5" aria-hidden="true" />
+          <span className="flex-1">{fallbackNotice}</span>
         </div>
-        <div className="inline-flex rounded-lg bg-[#111720] p-0.5 border border-white/10">
+      )}
+
+      {/* Voice Persona Selector */}
+      <div className="rounded-xl bg-bg border border-outline p-3 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-on-surface">
+          <Volume2 className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+          <span>Voice Persona</span>
+        </div>
+        <div className="inline-flex rounded-lg bg-surface-elevated p-0.5 border border-outline">
           {(['female', 'male'] as const).map((p) => {
             const active = voicePersona === p;
             return (
               <button
                 key={p}
                 type="button"
+                aria-pressed={active}
                 onClick={() => onChangeVoicePersona?.(p)}
-                className={`min-h-[28px] px-2.5 rounded-md text-[11px] font-medium capitalize transition-colors ${
+                className={`min-h-[36px] px-3 rounded-md text-xs font-medium capitalize transition-colors ${
                   active
-                    ? 'bg-[#38BDF8] text-[#06080C] font-semibold'
-                    : 'text-[#94A3B8] hover:text-white'
+                    ? 'bg-primary text-on-primary font-semibold'
+                    : 'text-on-surface-muted hover:text-on-surface'
                 }`}
               >
-                {p === 'female' ? 'Female (Clear)' : 'Male (Clear)'}
+                {p === 'female' ? 'Female' : 'Male'}
               </button>
             );
           })}
         </div>
       </div>
 
-      {/* Strict Exact-Weights Model Verification Toggle */}
-      <div className="rounded-xl bg-[#090D12] border border-white/[0.07] p-3 flex flex-col gap-1.5">
+      {/* Strict Model Verification Toggle */}
+      <div className="rounded-xl bg-bg border border-outline p-3 flex flex-col gap-1.5">
         <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-[#E8EEF3]">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-on-surface">
             {strictModelMatch ? (
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
+              <ShieldCheck className="w-4 h-4 text-success shrink-0" aria-hidden="true" />
             ) : (
-              <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-hidden="true" />
+              <ShieldAlert className="w-4 h-4 text-warning shrink-0" aria-hidden="true" />
             )}
             <span>Strict Model Verification</span>
           </div>
@@ -252,58 +406,58 @@ export function OpenSourceModelHub({
             aria-checked={strictModelMatch}
             aria-label="Toggle Strict Model Verification"
             onClick={() => onToggleStrictModelMatch(!strictModelMatch)}
-            className={`min-h-[32px] px-3 rounded-lg text-xs font-medium transition-colors shrink-0 ${
+            className={`min-h-[36px] px-3 rounded-lg text-xs font-medium transition-colors shrink-0 border ${
               strictModelMatch
-                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
-                : 'bg-[#111720] text-[#94A3B8] border border-white/10'
+                ? 'bg-success-container text-success border-success/40'
+                : 'bg-surface-elevated text-on-surface-muted border-outline'
             }`}
           >
             {strictModelMatch ? 'Strict ON' : 'Fallback OK'}
           </button>
         </div>
-        <p className="text-[11px] text-[#94A3B8] leading-snug">
+        <p className="text-[11px] text-on-surface-muted leading-snug">
           {strictModelMatch
             ? 'Blocks silent substitution — replies only from exact selected weights.'
-            : 'Prioritizes exact weights; allows compatible cloud fallback when unconnected.'}
+            : 'Allows compatible fallback routing when the selected model is unreachable.'}
         </p>
       </div>
 
-      {/* Real-Time Google + Open Web Search Toggle */}
-      <div className="rounded-xl bg-[#090D12] border border-white/[0.07] p-3 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-[#E8EEF3]">
-          <Globe className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" aria-hidden="true" />
-          <span>Real-Time Google Search</span>
+      {/* Web Search Toggle */}
+      <div className="rounded-xl bg-bg border border-outline p-3 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-on-surface">
+          <Globe className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+          <span>Cited Web Search</span>
         </div>
         <button
           type="button"
           role="switch"
           aria-checked={webSearchEnabled}
           onClick={() => onToggleWebSearch(!webSearchEnabled)}
-          className={`min-h-[32px] px-3 rounded-lg text-xs font-medium transition-colors shrink-0 ${
+          className={`min-h-[36px] px-3 rounded-lg text-xs font-medium transition-colors shrink-0 border ${
             webSearchEnabled
-              ? 'bg-[#38BDF8]/18 text-[#38BDF8] border border-[#38BDF8]/35'
-              : 'bg-[#111720] text-[#94A3B8] border border-white/10'
+              ? 'bg-primary-container text-primary-hover border-primary/40'
+              : 'bg-surface-elevated text-on-surface-muted border-outline'
           }`}
         >
           {webSearchEnabled ? 'Enabled' : 'Off'}
         </button>
       </div>
 
-      {/* Multi-Model Ensemble Synthesis Toggle */}
-      <div className="rounded-xl bg-[#090D12] border border-white/[0.07] p-3 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-[#E8EEF3]">
-          <Layers className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" aria-hidden="true" />
-          <span>Multi-Model Ensemble ({ensembleModelIds.length})</span>
+      {/* Multi-Model Ensemble Toggle */}
+      <div className="rounded-xl bg-bg border border-outline p-3 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-on-surface">
+          <Layers className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+          <span>Ensemble ({ensembleModelIds.length})</span>
         </div>
         <button
           type="button"
           role="switch"
           aria-checked={ensembleEnabled}
           onClick={() => onToggleEnsemble(!ensembleEnabled)}
-          className={`min-h-[32px] px-3 rounded-lg text-xs font-medium transition-colors shrink-0 ${
+          className={`min-h-[36px] px-3 rounded-lg text-xs font-medium transition-colors shrink-0 border ${
             ensembleEnabled
-              ? 'bg-[#38BDF8]/18 text-[#38BDF8] border border-[#38BDF8]/35'
-              : 'bg-[#111720] text-[#94A3B8] border border-white/10'
+              ? 'bg-primary-container text-primary-hover border-primary/40'
+              : 'bg-surface-elevated text-on-surface-muted border-outline'
           }`}
         >
           {ensembleEnabled ? 'Enabled' : 'Off'}
@@ -312,47 +466,67 @@ export function OpenSourceModelHub({
 
       {/* Download / Status Banner */}
       {statusMessage && (
-        <div className="rounded-xl bg-[#0B1420] border border-[#38BDF8]/25 p-3 text-xs text-[#BAE6FD] flex flex-col gap-1.5">
+        <div
+          role={statusIsError ? 'alert' : 'status'}
+          className={`rounded-xl border p-3 text-xs flex flex-col gap-2 ${
+            statusIsError
+              ? 'bg-error-container border-error/40 text-on-surface'
+              : 'bg-primary-container border-primary/30 text-on-surface'
+          }`}
+        >
           <div className="flex items-center justify-between gap-2">
-            <span>{statusMessage}</span>
+            <span className="min-w-0 flex-1">{statusMessage}</span>
             {downloadProgress !== null && (
-              <span className="font-mono-tabular">{downloadProgress}%</span>
+              <span className="font-mono-tabular text-primary-hover shrink-0">
+                {downloadProgress}%
+              </span>
             )}
           </div>
           {downloadProgress !== null && (
-            <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
-              <div
-                className="h-full bg-[#38BDF8] transition-all duration-200"
-                style={{ width: `${downloadProgress}%` }}
-              />
+            <div className="flex flex-col gap-2">
+              <div className="h-1.5 w-full rounded-full bg-surface-variant overflow-hidden">
+                <div
+                  className="h-full bg-primary transition-all duration-200"
+                  style={{ width: `${downloadProgress}%` }}
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handleCancelDownload}
+                className="min-h-[36px] px-3 rounded-lg bg-error-container border border-error/40 text-error text-xs font-semibold inline-flex items-center justify-center gap-1.5 self-end"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Cancel Download</span>
+              </button>
             </div>
           )}
         </div>
       )}
 
-      {/* Open-Source Chat Models (Clean & Hardware-Filtered) */}
+      {/* Open-Source Model Catalog */}
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between">
-          <h3 className="text-xs font-semibold tracking-wide text-[#94A3B8]">
-            Compatible Models ({visibleModels.length})
+          <h3 className="text-xs font-semibold tracking-wide text-on-surface-secondary">
+            Model Catalog ({visibleModels.length})
           </h3>
           <button
             type="button"
             onClick={() => setShowAllCloudModels((v) => !v)}
-            className="text-[11px] text-[#38BDF8] hover:underline"
+            className="min-h-[32px] px-2 text-xs text-primary-hover hover:underline"
           >
             {showAllCloudModels ? 'Safe Only' : 'Show All'}
           </button>
         </div>
 
-        <ul className="flex flex-col gap-2">
+        <ul className="flex flex-col gap-2.5">
           {visibleModels.map((model) => {
             const active = selectedModelId === model.id;
             const inEnsemble = ensembleModelIds.includes(model.id);
             const isLoadedInBrowser =
               loadedBrowserId === model.id && browserModelRunner.hasNativePipeline();
             const isCachedOffline = installedIds.includes(model.id);
-            const safeForLocalInstall = model.minRamGb <= safeRamGb;
+            const isDownloading = downloadingId === model.id && downloadProgress !== null;
+            const safeForLocalInstall = isModelSafeForLocalInstall(model, hardware);
             const canInstallInBrowser = Boolean(model.hfRepo) && safeForLocalInstall;
             const hasExactOllama = Boolean(
               model.ollamaTag &&
@@ -365,50 +539,81 @@ export function OpenSourceModelHub({
               Boolean(serverVerify?.exactWeightsAvailableOnline);
 
             const statusLabel = isLoadedInBrowser
-              ? 'Exact ONNX Active'
+              ? 'ONNX Loaded'
               : hasExactOllama
-                ? 'Exact Ollama Live'
+                ? 'Ollama Live'
                 : serverVerify?.exactWeightsAvailableOnline
-                  ? 'Exact Weights Live'
-                  : canInstallInBrowser
-                    ? 'Install ONNX / Key'
-                    : 'Needs Key / Ollama';
+                  ? 'API Live'
+                  : model.runtime === 'built-in'
+                    ? 'Rule Engine (No LLM)'
+                    : canInstallInBrowser
+                      ? 'ONNX / Key / Ollama'
+                      : 'Needs Key / Ollama';
 
             const statusClass = exactWeightsLive
-              ? 'text-emerald-400'
-              : canInstallInBrowser
-                ? 'text-[#7DD3FC]'
-                : 'text-amber-300';
+              ? 'text-success'
+              : model.runtime === 'built-in' || canInstallInBrowser
+                ? 'text-primary-hover'
+                : 'text-warning';
+
+            const batteryMeta = BATTERY_LABEL[model.batteryImpact ?? 'medium'];
+            const verified = model.verificationStatus === 'verified';
 
             return (
               <li
                 key={model.id}
-                className={`rounded-xl border p-2.5 flex flex-col gap-2 transition-colors ${
+                className={`rounded-xl border p-3 flex flex-col gap-2.5 transition-colors ${
                   active || (ensembleEnabled && inEnsemble)
-                    ? 'bg-[#0F1722] border-[#38BDF8]/40'
-                    : 'bg-[#090D12] border-white/[0.07]'
+                    ? 'bg-surface-elevated border-primary/50'
+                    : 'bg-bg border-outline'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-[#E8EEF3] flex items-center gap-1.5">
-                      <Cpu className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" aria-hidden="true" />
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-on-surface flex items-center gap-1.5">
+                      <Cpu className="w-3.5 h-3.5 text-primary shrink-0" aria-hidden="true" />
                       <span className="truncate">{model.name}</span>
                     </p>
-                    <p className="text-[11px] text-[#94A3B8] mt-0.5">
+                    <p className="text-[11px] text-on-surface-muted mt-0.5 font-mono-tabular">
                       {model.params} · <span className={statusClass}>{statusLabel}</span>
                     </p>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1 text-[11px]">
+                      <span
+                        className={`inline-flex items-center gap-1 ${batteryMeta.className}`}
+                      >
+                        <BatteryCharging className="w-3 h-3" aria-hidden="true" />
+                        <span>{batteryMeta.text}</span>
+                      </span>
+                      <span className="text-on-surface-muted" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className={verified ? 'text-success' : 'text-warning'}>
+                        {verified ? 'Verified' : 'Experimental'}
+                      </span>
+                      {model.estimatedSizeMb ? (
+                        <>
+                          <span className="text-on-surface-muted" aria-hidden="true">
+                            ·
+                          </span>
+                          <span className="font-mono-tabular text-on-surface-muted">
+                            {model.estimatedSizeMb >= 1000
+                              ? `~${(model.estimatedSizeMb / 1024).toFixed(1)} GB`
+                              : `~${model.estimatedSizeMb} MB`}
+                          </span>
+                        </>
+                      ) : null}
+                    </div>
                   </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     {ensembleEnabled && model.runtime === 'cloud' && (
                       <button
                         type="button"
                         onClick={() => onToggleEnsembleModel(model.id)}
-                        className={`min-h-[30px] px-2 py-1 rounded-lg text-[10px] font-medium transition-colors ${
+                        className={`min-h-[36px] px-2.5 rounded-lg text-[11px] font-medium transition-colors border ${
                           inEnsemble
-                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/35'
-                            : 'bg-[#131A24] text-[#94A3B8] hover:text-white border border-white/10'
+                            ? 'bg-success-container text-success border-success/40'
+                            : 'bg-surface-elevated text-on-surface-muted hover:text-on-surface border-outline'
                         }`}
                       >
                         {inEnsemble ? 'In Mix' : '+ Mix'}
@@ -417,10 +622,10 @@ export function OpenSourceModelHub({
                     <button
                       type="button"
                       onClick={() => onSelectModel(model)}
-                      className={`min-h-[30px] px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors ${
+                      className={`min-h-[36px] px-3 rounded-lg text-xs font-medium transition-colors ${
                         active
-                          ? 'bg-[#38BDF8] text-[#06080C] font-semibold'
-                          : 'bg-[#131A24] text-[#CBD5E1] hover:text-white border border-white/10'
+                          ? 'bg-primary text-on-primary font-semibold'
+                          : 'bg-surface-elevated text-on-surface-secondary hover:text-on-surface border border-outline'
                       }`}
                     >
                       {active ? 'Active' : 'Use'}
@@ -428,35 +633,49 @@ export function OpenSourceModelHub({
                   </div>
                 </div>
 
-                {canInstallInBrowser && (
-                  <button
-                    type="button"
-                    onClick={() => void handleLoadWebGpuModel(model)}
-                    disabled={downloadProgress !== null}
-                    className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#131B26] border border-[#38BDF8]/25 text-[#7DD3FC] hover:bg-[#38BDF8]/15 text-[11px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
-                  >
-                    {downloadProgress !== null ? (
-                      <>
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                        <span>Installing...</span>
-                      </>
-                    ) : isLoadedInBrowser ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
-                        <span>Active Offline</span>
-                      </>
-                    ) : isCachedOffline ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
-                        <span>Installed Offline</span>
-                      </>
-                    ) : (
-                      <>
-                        <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Install Offline</span>
-                      </>
+                {(canInstallInBrowser || isCachedOffline || isLoadedInBrowser) && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleLoadWebGpuModel(model)}
+                      disabled={downloadProgress !== null}
+                      className="flex-1 min-h-[40px] px-3 rounded-lg bg-surface-elevated border border-primary/30 text-primary-hover hover:bg-primary-container text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                    >
+                      {isDownloading ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                          <span>Installing...</span>
+                        </>
+                      ) : isLoadedInBrowser ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-success" aria-hidden="true" />
+                          <span>Loaded Offline</span>
+                        </>
+                      ) : isCachedOffline ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-success" aria-hidden="true" />
+                          <span>Load Cached</span>
+                        </>
+                      ) : (
+                        <>
+                          <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Install Offline</span>
+                        </>
+                      )}
+                    </button>
+
+                    {(isLoadedInBrowser || isCachedOffline) && (
+                      <button
+                        type="button"
+                        onClick={() => void handleUninstallModel(model)}
+                        aria-label={`Uninstall ${model.name}`}
+                        title="Uninstall model from memory/cache tracking"
+                        className="min-h-[40px] min-w-[40px] rounded-lg bg-error-container border border-error/30 text-error hover:opacity-90 flex items-center justify-center shrink-0"
+                      >
+                        <Trash2 className="w-4 h-4" aria-hidden="true" />
+                      </button>
                     )}
-                  </button>
+                  </div>
                 )}
               </li>
             );
@@ -464,9 +683,9 @@ export function OpenSourceModelHub({
         </ul>
       </div>
 
-      {/* Offline Voice Assistant Models (Hardware-Filtered) */}
+      {/* Offline Voice Models */}
       <div className="flex flex-col gap-2">
-        <h3 className="text-xs font-semibold tracking-wide text-[#94A3B8]">
+        <h3 className="text-xs font-semibold tracking-wide text-on-surface-secondary">
           Offline Voice Models (STT &amp; TTS)
         </h3>
         <ul className="flex flex-col gap-2">
@@ -478,55 +697,70 @@ export function OpenSourceModelHub({
             return (
               <li
                 key={voice.id}
-                className={`rounded-xl border p-2.5 flex items-center justify-between gap-2 ${
-                  isActive
-                    ? 'bg-[#0F1722] border-[#38BDF8]/40'
-                    : 'bg-[#090D12] border-white/[0.07]'
+                className={`rounded-xl border p-3 flex items-center justify-between gap-2 ${
+                  isActive ? 'bg-surface-elevated border-primary/40' : 'bg-bg border-outline'
                 }`}
               >
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-[#E8EEF3] flex items-center gap-1.5">
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold text-on-surface flex items-center gap-1.5">
                     {voice.kind === 'stt' ? (
-                      <Mic className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" aria-hidden="true" />
+                      <Mic className="w-3.5 h-3.5 text-primary shrink-0" aria-hidden="true" />
                     ) : (
-                      <Volume2 className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" aria-hidden="true" />
+                      <Volume2 className="w-3.5 h-3.5 text-primary shrink-0" aria-hidden="true" />
                     )}
                     <span className="truncate">{voice.name}</span>
                   </p>
-                  <p className="text-[11px] text-[#94A3B8] mt-0.5">{voice.sizeLabel}</p>
+                  <p className="text-[11px] font-mono-tabular text-on-surface-muted mt-0.5">
+                    {voice.sizeLabel} · Min {voice.minRamGb} GB RAM
+                  </p>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => void handleInstallVoiceModel(voice)}
-                  disabled={downloadProgress !== null}
-                  className="min-h-[30px] px-2.5 py-1 rounded-lg bg-[#131B26] border border-[#38BDF8]/25 text-[#7DD3FC] hover:bg-[#38BDF8]/15 text-[11px] font-medium inline-flex items-center gap-1 shrink-0 disabled:opacity-50"
-                >
-                  {isActive || isInstalled ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
-                      <span>Ready</span>
-                    </>
-                  ) : (
-                    <>
-                      <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Install</span>
-                    </>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void handleInstallVoiceModel(voice)}
+                    disabled={downloadProgress !== null}
+                    className="min-h-[38px] px-3 rounded-lg bg-surface-elevated border border-primary/30 text-primary-hover hover:bg-primary-container text-xs font-medium inline-flex items-center gap-1 disabled:opacity-50"
+                  >
+                    {isActive || isInstalled ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-success" aria-hidden="true" />
+                        <span>{isActive ? 'Active' : 'Ready'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Install</span>
+                      </>
+                    )}
+                  </button>
+                  {(isActive || isInstalled) && (
+                    <button
+                      type="button"
+                      onClick={() => void handleUninstallVoiceModel(voice)}
+                      aria-label={`Uninstall ${voice.name}`}
+                      className="min-h-[38px] min-w-[38px] rounded-lg bg-error-container border border-error/30 text-error flex items-center justify-center"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
                   )}
-                </button>
+                </div>
               </li>
             );
           })}
         </ul>
       </div>
 
-      {/* Custom Hugging Face Open-Source ONNX Model Loader */}
+      {/* Custom Hugging Face ONNX Model Loader */}
       <form
         onSubmit={(e) => void handleAddCustomRepo(e)}
-        className="rounded-xl bg-[#090D12] border border-white/[0.07] p-3 flex flex-col gap-2"
+        className="rounded-xl bg-bg border border-outline p-3 flex flex-col gap-2"
       >
-        <label htmlFor="custom-hf-repo-input" className="text-xs font-semibold text-[#CBD5E1]">
-          Add Custom HF Model
+        <label
+          htmlFor="custom-hf-repo-input"
+          className="text-xs font-semibold text-on-surface-secondary"
+        >
+          Add Custom HF ONNX Model
         </label>
         <div className="flex items-center gap-1.5">
           <input
@@ -535,12 +769,12 @@ export function OpenSourceModelHub({
             value={customRepoInput}
             onChange={(e) => setCustomRepoInput(e.target.value)}
             placeholder="onnx-community/gemma-3-1b-it-ONNX"
-            className="flex-1 min-h-[36px] px-2.5 py-1 rounded-lg bg-[#06080C] border border-white/10 text-xs text-[#E8EEF3] focus:outline-none focus:border-[#38BDF8]"
+            className="flex-1 min-w-0 min-h-[40px] px-3 py-1.5 rounded-lg bg-surface border border-outline-strong text-xs text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary"
           />
           <button
             type="submit"
             disabled={downloadProgress !== null}
-            className="min-h-[36px] px-3 rounded-lg bg-[#131A24] border border-white/10 text-xs text-[#CBD5E1] hover:text-white inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-50"
+            className="min-h-[40px] px-3 rounded-lg bg-surface-elevated border border-outline-strong text-xs font-medium text-on-surface hover:border-primary inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-50"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Add</span>
@@ -549,8 +783,11 @@ export function OpenSourceModelHub({
       </form>
 
       {/* Local Ollama Endpoint */}
-      <div className="rounded-xl bg-[#090D12] border border-white/[0.07] p-3 flex flex-col gap-2">
-        <label htmlFor="ollama-endpoint-input" className="text-xs font-semibold text-[#CBD5E1]">
+      <div className="rounded-xl bg-bg border border-outline p-3 flex flex-col gap-2">
+        <label
+          htmlFor="ollama-endpoint-input"
+          className="text-xs font-semibold text-on-surface-secondary"
+        >
           Local Ollama Endpoint
         </label>
         <div className="flex items-center gap-1.5">
@@ -563,21 +800,26 @@ export function OpenSourceModelHub({
               setOllamaTestState('idle');
             }}
             placeholder="http://127.0.0.1:11434"
-            className="flex-1 min-h-[36px] px-2.5 py-1 rounded-lg bg-[#06080C] border border-white/10 text-xs text-[#E8EEF3] focus:outline-none focus:border-[#38BDF8]"
+            className="flex-1 min-w-0 min-h-[40px] px-3 py-1.5 rounded-lg bg-surface border border-outline-strong text-xs font-mono text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary"
           />
           <button
             type="button"
             onClick={() => void handleCheckOllama()}
-            className="min-h-[36px] px-3 rounded-lg bg-[#131A24] border border-white/10 text-xs text-[#CBD5E1] hover:text-white whitespace-nowrap"
+            className="min-h-[40px] px-3 rounded-lg bg-surface-elevated border border-outline-strong text-xs font-medium text-on-surface hover:border-primary whitespace-nowrap"
           >
             {ollamaTestState === 'testing' ? '...' : 'Test'}
           </button>
         </div>
         {ollamaTestState === 'ok' && (
-          <p className="text-[11px] text-emerald-400">Connected to local Ollama.</p>
+          <p className="text-[11px] text-success">
+            Connected to local Ollama ({localOllamaTags.length} tag
+            {localOllamaTags.length === 1 ? '' : 's'}).
+          </p>
         )}
         {ollamaTestState === 'fail' && (
-          <p className="text-[11px] text-[#94A3B8]">Offline Core &amp; Cloud models active.</p>
+          <p className="text-[11px] text-on-surface-muted">
+            Ollama not reachable. Offline Core &amp; configured cloud APIs stay ready.
+          </p>
         )}
       </div>
     </div>
