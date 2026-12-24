@@ -24,6 +24,23 @@ import {
   getRuntimeBadgeMeta,
 } from '../lib/runtimeMeta';
 import type { GroundingLink, HudMessage, PendingAction } from '../types/shamia';
+
+function getSafeHttpUrl(raw: string): string | null {
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeTelHref(raw: string): string | null {
+  const digits = raw.replace(/[^\d+\-()\s]/g, '').trim();
+  return digits.length >= 3 ? `tel:${digits}` : null;
+}
 import { BreathingGuide } from './BreathingGuide';
 
 interface HudMessageCardProps {
@@ -110,19 +127,22 @@ function renderInlineTokens(text: string, groundingLinks?: GroundingLink[]) {
       const citeNum = parseInt(citeMatch[1], 10);
       const target = groundingLinks.find((l, i) => (l.index ?? i + 1) === citeNum);
       if (target) {
-        return (
-          <a
-            key={idx}
-            href={target.uri}
-            target="_blank"
-            rel="noopener noreferrer"
-            title={target.title}
-            aria-label={`Source ${citeNum}: ${target.title}`}
-            className="inline-flex items-center px-1 mx-0.5 rounded bg-primary-container text-primary-hover font-mono-tabular text-[11px] font-semibold hover:underline"
-          >
-            [{citeNum}]
-          </a>
-        );
+        const safeUri = getSafeHttpUrl(target.uri);
+        if (safeUri) {
+          return (
+            <a
+              key={idx}
+              href={safeUri}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={target.title}
+              aria-label={`Source ${citeNum}: ${target.title}`}
+              className="inline-flex items-center px-1 mx-0.5 rounded bg-primary-container text-primary-hover font-mono-tabular text-[11px] font-semibold hover:underline"
+            >
+              [{citeNum}]
+            </a>
+          );
+        }
       }
     }
     return <span key={idx}>{tok}</span>;
@@ -533,20 +553,25 @@ export function HudMessageCard({
             <ol className="flex flex-col gap-1.5 text-xs">
               {message.groundingLinks.map((link, i) => {
                 const num = link.index ?? i + 1;
+                const safeUri = getSafeHttpUrl(link.uri);
                 return (
                   <li key={`${link.uri}-${i}`} className="flex items-start gap-2">
                     <span className="font-mono-tabular text-on-surface-muted font-semibold shrink-0">
                       [{num}]
                     </span>
-                    <a
-                      href={link.uri}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-primary hover:underline min-w-0"
-                    >
-                      <span className="truncate">{link.title}</span>
-                      <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    </a>
+                    {safeUri ? (
+                      <a
+                        href={safeUri}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-primary hover:underline min-w-0"
+                      >
+                        <span className="truncate">{link.title}</span>
+                        <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      </a>
+                    ) : (
+                      <span className="truncate text-on-surface-secondary">{link.title}</span>
+                    )}
                   </li>
                 );
               })}
@@ -628,26 +653,30 @@ export function HudMessageCard({
                   <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
                   <span>Authorized &amp; executed</span>
                 </span>
-                {action.type === 'open_app' && action.payload.url && (
-                  <a
-                    href={String(action.payload.url)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-primary hover:underline min-h-[40px]"
-                  >
-                    <span>Open {String(action.payload.appName || 'App')}</span>
-                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-                  </a>
-                )}
-                {action.type === 'dial_contact' && action.payload.phoneNumber && (
-                  <a
-                    href={`tel:${String(action.payload.phoneNumber)}`}
-                    className="inline-flex items-center gap-1 text-primary hover:underline min-h-[40px]"
-                  >
-                    <span>Dial {String(action.payload.phoneNumber)}</span>
-                    <Phone className="w-3.5 h-3.5" aria-hidden="true" />
-                  </a>
-                )}
+                {action.type === 'open_app' &&
+                  action.payload.url &&
+                  getSafeHttpUrl(String(action.payload.url)) && (
+                    <a
+                      href={getSafeHttpUrl(String(action.payload.url))!}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-primary hover:underline min-h-[40px]"
+                    >
+                      <span>Open {String(action.payload.appName || 'App')}</span>
+                      <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                    </a>
+                  )}
+                {action.type === 'dial_contact' &&
+                  action.payload.phoneNumber &&
+                  sanitizeTelHref(String(action.payload.phoneNumber)) && (
+                    <a
+                      href={sanitizeTelHref(String(action.payload.phoneNumber))!}
+                      className="inline-flex items-center gap-1 text-primary hover:underline min-h-[40px]"
+                    >
+                      <span>Dial {String(action.payload.phoneNumber)}</span>
+                      <Phone className="w-3.5 h-3.5" aria-hidden="true" />
+                    </a>
+                  )}
               </div>
             )}
 

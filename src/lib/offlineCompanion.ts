@@ -83,12 +83,17 @@ export function generateOfflineCompanionReply(
   const lower = trimmed.toLowerCase();
   const intent = detectConversationalIntent(trimmed);
 
-  // 0. Deterministic arithmetic solver (works 100% offline with zero eval())
-  const calcMatch = trimmed.match(
-    /^(?:calc(?:ulate)?|compute|eval(?:uate)?|what\s+is|solve)?\s*[:=]?\s*([(\d][\d+\-*/%^().\s×÷−]{1,100}[)\d])\s*\??$/i
+  // 0. Deterministic arithmetic & percentage solver (works 100% offline with zero eval())
+  const pctMatch = trimmed.match(
+    /^(?:calc(?:ulate)?|compute|eval(?:uate)?|what\s+is|solve)?\s*[:=]?\s*(\d+(?:\.\d+)?\s*%\s+(?:of|off|(?:tip|tax|more|increase)\s+(?:on|of))\s+\d+(?:\.\d+)?)\s*\??$/i
   );
-  if (calcMatch && /[+\-*/%^×÷−]/.test(calcMatch[1])) {
-    const expr = calcMatch[1].trim();
+  const calcMatch = !pctMatch
+    ? trimmed.match(
+        /^(?:calc(?:ulate)?|compute|eval(?:uate)?|what\s+is|solve)?\s*[:=]?\s*([(\d][\d+\-*/%^().\s×÷−]{1,100}[)\d])\s*\??$/i
+      )
+    : null;
+  if (pctMatch || (calcMatch && /[+\-*/%^×÷−]/.test(calcMatch[1]))) {
+    const expr = (pctMatch ? pctMatch[1] : calcMatch![1]).trim();
     const evalResult = evaluateSafeArithmetic(expr);
     if (evalResult.ok) {
       return {

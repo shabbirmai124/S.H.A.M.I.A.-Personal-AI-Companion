@@ -127,11 +127,31 @@ export async function runFreeWebSearch(
   };
 }
 
+function validateClientOllamaUrl(endpoint: string): string | null {
+  try {
+    const parsed = new URL(endpoint.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === '169.254.169.254' ||
+      host === 'metadata.google.internal' ||
+      host.startsWith('169.254.')
+    ) {
+      return null;
+    }
+    return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchLocalOllamaModels(
   endpoint: string,
   signal?: AbortSignal
 ): Promise<string[]> {
-  const cleanBase = endpoint.replace(/\/+$/, '');
+  const cleanBase = validateClientOllamaUrl(endpoint);
+  if (!cleanBase) return [];
   const timeoutSignal = AbortSignal.timeout(3000);
   const combinedSignal =
     signal && typeof AbortSignal.any === 'function'
@@ -162,7 +182,10 @@ export async function queryLocalOllama(params: {
   timeoutMs?: number;
 }): Promise<{ content: string; executedModel: string; elapsedMs: number; approxTokens: number }> {
   const start = Date.now();
-  const cleanBase = params.endpoint.replace(/\/+$/, '');
+  const cleanBase = validateClientOllamaUrl(params.endpoint);
+  if (!cleanBase) {
+    throw new Error('Invalid Ollama endpoint URL. Use an http:// or https:// address without credentials.');
+  }
   const timeoutSignal = AbortSignal.timeout(params.timeoutMs ?? 60000);
   const combinedSignal =
     params.signal && typeof AbortSignal.any === 'function'

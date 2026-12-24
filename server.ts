@@ -332,7 +332,7 @@ async function executeFreeOpenWebSearch(
     return { summary: '', results: [], partialTimeout: false };
   }
 
-  const makeSignal = (perSourceMs = 8000) => {
+  const makeSignal = (perSourceMs = 4500) => {
     const t = AbortSignal.timeout(perSourceMs);
     return callerSignal && typeof AbortSignal.any === 'function'
       ? AbortSignal.any([callerSignal, t])
@@ -344,10 +344,10 @@ async function executeFreeOpenWebSearch(
   const totalTimer = setTimeout(() => {
     partialTimeout = true;
     totalBudgetController.abort();
-  }, 15000);
+  }, 6000);
 
   const combinedSourceSignal = () => {
-    const t = makeSignal(8000);
+    const t = makeSignal(4500);
     return typeof AbortSignal.any === 'function'
       ? AbortSignal.any([t, totalBudgetController.signal])
       : t;
@@ -620,9 +620,65 @@ interface ChatRequestBody {
   ensembleModelIds?: string[];
 }
 
+function getValidatedOllamaBaseUrl(raw: string | null): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === '169.254.169.254' ||
+      host === 'metadata.google.internal' ||
+      host.startsWith('169.254.')
+    ) {
+      return null;
+    }
+    return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
+}
+
+function createRateLimiter(maxRequests: number, windowMs: number) {
+  const buckets = new Map<string, { count: number; resetAt: number }>();
+  return (req: express.Request, res: express.Response, next: express.NextFunction) => {
+    const key = (req.ip || req.socket.remoteAddress || 'unknown').slice(0, 64);
+    const now = Date.now();
+    if (buckets.size > 1000) {
+      for (const [k, v] of buckets) {
+        if (v.resetAt <= now) buckets.delete(k);
+      }
+    }
+    const existing = buckets.get(key);
+    if (!existing || existing.resetAt <= now) {
+      buckets.set(key, { count: 1, resetAt: now + windowMs });
+      next();
+      return;
+    }
+    if (existing.count >= maxRequests) {
+      res.status(429).json({ error: 'Too many requests. Please wait a moment and retry.' });
+      return;
+    }
+    existing.count += 1;
+    next();
+  };
+}
+
 async function createApp() {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), geolocation=()');
+    next();
+  });
+  app.use(express.json({ limit: '512kb' }));
+
+  const searchRateLimit = createRateLimiter(30, 60_000);
+  const chatRateLimit = createRateLimiter(60, 60_000);
 
   app.get('/api/health', (_req, res) => {
     const hasKey = Boolean(getConfiguredKey('GEMINI_API_KEY', 'MY_GEMINI_API_KEY'));
@@ -684,22 +740,32 @@ async function createApp() {
     });
   });
 
-  app.post('/api/web-search', async (req, res) => {
+  app.post('/api/web-search', searchRateLimit, async (req, res) => {
     const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
     if (!query) {
       res.status(400).json({ error: 'Search query is required.' });
+      return;
+    }
+    if (query.length > 240) {
+      res.status(400).json({ error: 'Search query must be 240 characters or fewer.' });
       return;
     }
     const clientAbort = new AbortController();
     req.on('close', () => {
       if (!res.writableEnded) clientAbort.abort();
     });
-    const searchData = await executeFreeOpenWebSearch(query, clientAbort.signal);
-    if (clientAbort.signal.aborted) return;
-    res.json(searchData);
+    try {
+      const searchData = await executeFreeOpenWebSearch(query, clientAbort.signal);
+      if (clientAbort.signal.aborted) return;
+      res.json(searchData);
+    } catch {
+      if (!res.headersSent) {
+        res.status(502).json({ error: 'Web search failed temporarily.' });
+      }
+    }
   });
 
-  app.post('/api/shamia/chat', async (req, res) => {
+  app.post('/api/shamia/chat', chatRateLimit, async (req, res) => {
     const clientAbort = new AbortController();
     req.on('close', () => {
       if (!res.writableEnded) clientAbort.abort();
@@ -708,8 +774,8 @@ async function createApp() {
     const message = typeof body.message === 'string' ? body.message.trim() : '';
 
     const identity: UserIdentityProfile = {
-      fullName: body.identity?.fullName?.trim() || '',
-      addressAs: body.identity?.addressAs?.trim() || '',
+      fullName: typeof body.identity?.fullName === 'string' ? body.identity.fullName.trim().slice(0, 80) : '',
+      addressAs: typeof body.identity?.addressAs === 'string' ? body.identity.addressAs.trim().slice(0, 40) : '',
     };
     const addr = identity.addressAs;
     const addrSuffix = addr ? `, ${addr}` : '';
@@ -718,8 +784,19 @@ async function createApp() {
       res.status(400).json({ error: `A message is required${addrSuffix}.` });
       return;
     }
+    if (message.length > 4000) {
+      res.status(400).json({ error: 'Message exceeds the 4000 character limit.' });
+      return;
+    }
+    if (Array.isArray(body.history)) {
+      body.history = body.history
+        .slice(-20)
+        .filter((h) => h && (h.role === 'user' || h.role === 'assistant') && typeof h.text === 'string')
+        .map((h) => ({ role: h.role, text: h.text.slice(0, 2000) }));
+    }
 
-    const requestedModelId = (body.modelId || 'gemma-4-free').trim();
+    const rawModelId = typeof body.modelId === 'string' ? body.modelId.trim() : 'gemma-4-free';
+    const requestedModelId = /^[a-z0-9._:/-]{1,100}$/i.test(rawModelId) ? rawModelId : 'gemma-4-free';
     // Default strict verification to OFF so users are never dead-ended unless they opt in
     const strictModelMatch = body.strictModelMatch === true;
     const modelProfile = MODEL_DISTINCT_PROFILES[requestedModelId];
@@ -1091,10 +1168,10 @@ async function createApp() {
     // =========================================================================
     // PATH 5: Exact Server-Side Ollama (OLLAMA_URL)
     // =========================================================================
-    const serverOllamaUrl = getConfiguredKey('OLLAMA_URL', '');
+    const serverOllamaUrl = getValidatedOllamaBaseUrl(getConfiguredKey('OLLAMA_URL', ''));
     if (serverOllamaUrl && weightSpec?.ollamaTag) {
       try {
-        const oRes = await fetch(`${serverOllamaUrl.replace(/\/+$/, '')}/api/chat`, {
+        const oRes = await fetch(`${serverOllamaUrl}/api/chat`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
