@@ -4,6 +4,13 @@ export type ShamiaVoiceGender = 'female' | 'male';
 
 export type AIEngineTier = 'offline-core' | 'webgpu-local' | 'ollama-local' | 'cloud-free';
 
+export type RuntimeMode =
+  | 'OFFLINE_CORE'
+  | 'LITERT_LOCAL'
+  | 'OLLAMA_LOCAL'
+  | 'CLOUD_API'
+  | 'WEB_GROUNDED';
+
 export type BatteryImpactClass = 'low' | 'medium' | 'high';
 
 export type PermissionCapability =
@@ -50,6 +57,7 @@ export interface DeviceControlState {
 export interface OpenSourceModelSpec {
   id: string;
   name: string;
+  shortName?: string;
   provider: string;
   params: string;
   sizeLabel: string;
@@ -143,9 +151,22 @@ export interface ModelExecutionProvenance {
   verificationNote: string;
 }
 
+export interface ProceduralSkill {
+  id: string;
+  name: string;
+  description: string;
+  triggers: string[];
+  toolSequence: string[];
+  builtIn: boolean;
+  uses: number;
+  successCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface AgentStepTrace {
   step: number;
-  phase: 'plan' | 'tool_call' | 'observe' | 'reflect' | 'final';
+  phase: 'skill' | 'plan' | 'tool_call' | 'observe' | 'reflect' | 'crystallize' | 'final';
   summary: string;
   toolName?: string;
   argsJson?: string;
@@ -160,6 +181,12 @@ export interface AgentTrace {
   toolCallCount: number;
   maxToolCalls: number;
   retries: number;
+  matchedSkillId?: string;
+  matchedSkillName?: string;
+  crystallizedSkillName?: string;
+  parallelBatches?: number;
+  deduplicatedCalls?: number;
+  totalDurationMs?: number;
   stoppedReason?: 'completed' | 'max-steps' | 'aborted' | 'timeout' | 'awaiting-permission' | 'error';
 }
 
@@ -191,6 +218,7 @@ export interface HudMessage {
     | 'cloud-gemini'
     | 'cloud-research'
     | 'permission-gate';
+  runtimeMode?: RuntimeMode;
   modelLabel?: string;
   provenance?: ModelExecutionProvenance;
   agentTrace?: AgentTrace;

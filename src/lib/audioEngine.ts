@@ -11,6 +11,15 @@ class ShamiaAudioEngine {
   private step = 0;
   private currentVolume = 0.25;
   private duckedForSpeech = false;
+  private sfxEnabled = true;
+
+  public setSfxEnabled(enabled: boolean) {
+    this.sfxEnabled = enabled;
+  }
+
+  public isSfxEnabled(): boolean {
+    return this.sfxEnabled;
+  }
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -124,6 +133,7 @@ class ShamiaAudioEngine {
   }
 
   public playChime() {
+    if (!this.sfxEnabled) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const notes = [523.25, 659.25, 783.99];
@@ -150,7 +160,20 @@ export const shamiaAudio = new ShamiaAudioEngine();
 let activeUtterance: SpeechSynthesisUtterance | null = null;
 let activeOfflineSource: AudioBufferSourceNode | null = null;
 let activeOfflineCtx: AudioContext | null = null;
+let speechWatchdogTimeout: number | null = null;
+let speechPollInterval: number | null = null;
 let speechRunId = 0;
+
+function clearSpeechWatchdogs() {
+  if (speechWatchdogTimeout !== null) {
+    window.clearTimeout(speechWatchdogTimeout);
+    speechWatchdogTimeout = null;
+  }
+  if (speechPollInterval !== null) {
+    window.clearInterval(speechPollInterval);
+    speechPollInterval = null;
+  }
+}
 
 function cleanupOfflinePlayback() {
   if (activeOfflineSource) {
@@ -328,7 +351,19 @@ function speakWithBrowserSpeech(
     return;
   }
 
+  let finished = false;
+  let started = false;
+
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    clearSpeechWatchdogs();
+    if (activeUtterance) activeUtterance = null;
+    options.onEnd?.();
+  };
+
   try {
+    clearSpeechWatchdogs();
     window.speechSynthesis.cancel();
     window.speechSynthesis.resume();
 
@@ -347,27 +382,54 @@ function speakWithBrowserSpeech(
     utterance.pitch = persona === 'female' ? 1.03 : 0.96;
 
     utterance.onstart = () => {
-      if (runId !== speechRunId) return;
+      if (runId !== speechRunId || finished) return;
+      started = true;
       options.onStart?.();
     };
     utterance.onend = () => {
       if (activeUtterance === utterance) activeUtterance = null;
-      options.onEnd?.();
+      finish();
     };
     utterance.onerror = () => {
       if (activeUtterance === utterance) activeUtterance = null;
-      options.onEnd?.();
+      finish();
     };
 
     window.speechSynthesis.speak(utterance);
+
+    // Watchdog 1: Hard ceiling so "Speaking…" and Stop can never stay stuck in iframes
+    const maxDurationMs = Math.min(45000, Math.max(4000, spoken.length * 90 + 2500));
+    speechWatchdogTimeout = window.setTimeout(() => {
+      if (runId !== speechRunId || finished) return;
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+      finish();
+    }, maxDurationMs);
+
+    // Watchdog 2: Poll speechSynthesis state in case Chromium drops utterance.onend/onerror
+    const startedAt = Date.now();
+    speechPollInterval = window.setInterval(() => {
+      if (runId !== speechRunId || finished) {
+        clearSpeechWatchdogs();
+        return;
+      }
+      const elapsed = Date.now() - startedAt;
+      const busy = window.speechSynthesis.speaking || window.speechSynthesis.pending;
+      if (!busy && (started ? elapsed >= 250 : elapsed >= 700)) {
+        finish();
+      }
+    }, 250);
   } catch {
-    activeUtterance = null;
-    options.onEnd?.();
+    finish();
   }
 }
 
 export function stopSpeakingShamia() {
   speechRunId += 1;
+  clearSpeechWatchdogs();
   cleanupOfflinePlayback();
   activeUtterance = null;
   shamiaAudio.setSpeechFocusActive(false);

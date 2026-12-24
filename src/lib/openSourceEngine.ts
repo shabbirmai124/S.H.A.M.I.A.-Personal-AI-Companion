@@ -23,7 +23,7 @@ export function detectDeviceHardware(): DeviceHardwareReport {
       effectiveRamGb: 4,
       cpuCores: null,
       recommendedTier: 'Safe Mode (4GB Profile)',
-      recommendedModelId: 'gemma-4-free',
+      recommendedModelId: 'offline-core',
     };
   }
 
@@ -37,8 +37,8 @@ export function detectDeviceHardware(): DeviceHardwareReport {
   const deviceMemoryGb = typeof nav.deviceMemory === 'number' ? nav.deviceMemory : null;
   const effectiveRamGb = deviceMemoryGb ?? (cpuCores && cpuCores >= 6 ? 8 : 4);
 
-  let recommendedTier = 'Cloud + Safe Local (<2GB)';
-  let recommendedModelId = 'gemma-4-free';
+  let recommendedTier = 'Safe Local (Offline Core)';
+  let recommendedModelId = 'offline-core';
   if (effectiveRamGb >= 8 && webGpuAvailable) {
     recommendedTier = `${effectiveRamGb}GB RAM · 4B–8B Ready`;
     recommendedModelId = 'qwen3-4b-edge';
@@ -287,6 +287,7 @@ export function saveCustomOpenSourceModel(hfRepo: string): OpenSourceModelSpec {
   const spec: OpenSourceModelSpec = {
     id: `custom-${cleanRepo.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')}`,
     name: shortName,
+    shortName: shortName.slice(0, 22),
     provider: 'Custom Hugging Face ONNX',
     params: 'Custom Q4',
     sizeLabel: 'Browser Cache',
@@ -513,13 +514,13 @@ class BrowserOpenSourceLoader {
       throw new Error('Generation aborted.');
     }
 
-    const addr = identity.addressAs.trim() || 'Sir';
+    const addr = identity.addressAs.trim();
     const specName = this.loadedModelSpec.name;
     const specId = this.loadedModelId;
     const executedModel = this.loadedModelSpec.hfRepo || specId;
 
     const sys = [
-      `You are S.H.A.M.I.A., a local-first personal agent built for ${identity.fullName}. Address the user respectfully as "${addr}". Respond clearly and accurately. Do NOT mention your model name unless explicitly asked (if asked, state: ${specName}, ID: ${specId}, ONNX repo: ${executedModel}).`,
+      `You are S.H.A.M.I.A., a local-first personal assistant.${addr ? ` Address the user respectfully as "${addr}".` : ''} Respond clearly and accurately. Do NOT mention your model name unless explicitly asked (if asked, state: ${specName}, ID: ${specId}, ONNX repo: ${executedModel}).`,
       webContext ? `Cited web search context:\n${webContext}` : '',
     ]
       .filter(Boolean)

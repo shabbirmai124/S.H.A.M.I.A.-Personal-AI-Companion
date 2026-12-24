@@ -18,6 +18,11 @@ import {
   toggleTaskItem,
 } from './memoryStore';
 import { extractCoachingTip } from './shamiaPrompts';
+import {
+  formatGreeting,
+  formatModelSelectorPillLabel,
+  resolveActiveRuntimeMode,
+} from './runtimeMeta';
 
 test('task reducers add, toggle, and clear completed items properly', () => {
   let tasks = addTaskItem([], 'Inspect Mark VII thrusters', 'high', 't1', '2026-11-17T09:00:00Z');
@@ -52,7 +57,7 @@ test('extractCoachingTip strips structured tag and parses tip cleanly', () => {
   assert.equal(result.coachingTip?.naturalPhrase, 'I have been focusing on');
 });
 
-test('model catalog includes Gemma 4, NVIDIA Nemotron, 20B, Chinese under-10B flagships, DeepSeek 2B Offline Core, and offline voice models', () => {
+test('model catalog includes Gemma 4, NVIDIA Nemotron, 20B, Chinese under-10B flagships, Offline Core, and offline voice models', () => {
   assert.ok(OPEN_SOURCE_MODEL_CATALOG.some((m) => m.id === 'gemma-4-free'));
   assert.ok(OPEN_SOURCE_MODEL_CATALOG.some((m) => m.id === 'qwen3-8b-chinese'));
   assert.ok(OPEN_SOURCE_MODEL_CATALOG.some((m) => m.id === 'minicpm-o-26'));
@@ -63,11 +68,53 @@ test('model catalog includes Gemma 4, NVIDIA Nemotron, 20B, Chinese under-10B fl
     OPEN_SOURCE_MODEL_CATALOG.some((m) => m.id === 'gpt-oss-20b-free' && m.params.includes('20B'))
   );
   assert.ok(
-    OPEN_SOURCE_MODEL_CATALOG.some((m) => m.id === 'offline-core' && m.params.includes('2B'))
+    OPEN_SOURCE_MODEL_CATALOG.some(
+      (m) => m.id === 'offline-core' && m.runtime === 'built-in' && /rule engine/i.test(m.params)
+    )
   );
+  assert.ok(OPEN_SOURCE_MODEL_CATALOG.every((m) => Boolean(m.shortName && m.shortName.trim().length > 0)));
   assert.ok(OPEN_SOURCE_VOICE_MODELS.some((v) => v.id === 'whisper-tiny-en' && v.kind === 'stt'));
   assert.ok(OPEN_SOURCE_VOICE_MODELS.some((v) => v.id === 'whisper-small-en' && v.kind === 'stt'));
   assert.ok(OPEN_SOURCE_VOICE_MODELS.some((v) => v.id === 'kokoro-82m-tts' && v.kind === 'tts'));
+});
+
+test('runtimeMeta resolves truthful runtime modes, single pill labels, and neutral greeting', () => {
+  const offline = OPEN_SOURCE_MODEL_CATALOG.find((m) => m.id === 'offline-core')!;
+  const gemma = OPEN_SOURCE_MODEL_CATALOG.find((m) => m.id === 'gemma-4-free')!;
+
+  const offlineMode = resolveActiveRuntimeMode({
+    selectedModel: offline,
+    loadedBrowserModelId: null,
+    hasNativePipeline: false,
+    localOllamaTags: [],
+    webSearchEnabled: false,
+    isOnline: true,
+  });
+  assert.equal(offlineMode, 'OFFLINE_CORE');
+  assert.equal(formatModelSelectorPillLabel(offline, offlineMode), 'Offline Core · 0 MB');
+
+  const cloudMode = resolveActiveRuntimeMode({
+    selectedModel: gemma,
+    loadedBrowserModelId: null,
+    hasNativePipeline: false,
+    localOllamaTags: [],
+    webSearchEnabled: false,
+    isOnline: true,
+  });
+  assert.equal(cloudMode, 'CLOUD_API');
+  assert.match(formatModelSelectorPillLabel(gemma, cloudMode), /· Cloud$/);
+
+  const webMode = resolveActiveRuntimeMode({
+    selectedModel: gemma,
+    loadedBrowserModelId: null,
+    hasNativePipeline: false,
+    localOllamaTags: [],
+    webSearchEnabled: true,
+    isOnline: true,
+  });
+  assert.equal(webMode, 'WEB_GROUNDED');
+  assert.equal(formatGreeting(''), 'Good to see you. How can I help today?');
+  assert.equal(formatGreeting('Alex'), 'Good to see you, Alex. How can I help today?');
 });
 
 test('routine and university syllabus reducers add, toggle, and delete items cleanly', () => {

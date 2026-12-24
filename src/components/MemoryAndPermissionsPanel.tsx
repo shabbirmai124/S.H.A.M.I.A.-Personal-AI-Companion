@@ -31,7 +31,11 @@ import type {
   VoicePersona,
 } from '../types/shamia';
 import { DeviceControlDeck } from './DeviceControlDeck';
-import { OpenSourceModelHub, type ServerModelVerifyEntry } from './OpenSourceModelHub';
+import {
+  OpenSourceModelHub,
+  type ServerModelVerifyEntry,
+  type ServerProviderStatus,
+} from './OpenSourceModelHub';
 
 interface MemoryAndPermissionsPanelProps {
   tasks: TaskItem[];
@@ -50,6 +54,7 @@ interface MemoryAndPermissionsPanelProps {
   ensembleEnabled: boolean;
   ensembleModelIds: string[];
   verifiedModelStatus: Record<string, ServerModelVerifyEntry>;
+  serverProviders?: ServerProviderStatus;
   localOllamaTags: string[];
   voicePersona?: VoicePersona;
   onChangeVoicePersona?: (persona: VoicePersona) => void;
@@ -92,6 +97,7 @@ interface MemoryAndPermissionsPanelProps {
   onFallbackNotice?: (reason: string) => void;
   activeTab?: PanelTab;
   onTabChange?: (tab: PanelTab) => void;
+  hideTabBar?: boolean;
 }
 
 export type PanelTab = 'memory' | 'device' | 'models' | 'vault';
@@ -113,6 +119,7 @@ export function MemoryAndPermissionsPanel({
   ensembleEnabled,
   ensembleModelIds,
   verifiedModelStatus,
+  serverProviders,
   localOllamaTags,
   voicePersona,
   onChangeVoicePersona,
@@ -149,6 +156,7 @@ export function MemoryAndPermissionsPanel({
   onFallbackNotice,
   activeTab: controlledTab,
   onTabChange,
+  hideTabBar = false,
 }: MemoryAndPermissionsPanelProps) {
   const [internalTab, setInternalTab] = useState<PanelTab>('memory');
   const activeTab = controlledTab ?? internalTab;
@@ -236,39 +244,45 @@ export function MemoryAndPermissionsPanel({
 
   return (
     <div className="flex flex-col h-full min-h-0 gap-3.5">
-      {/* 4-tab switcher */}
-      <div
-        role="tablist"
-        aria-label="Workspace panels"
-        className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-bg border border-outline shrink-0"
-      >
-        {(
-          [
-            { id: 'memory', label: `Tasks (${pendingCount})` },
-            { id: 'device', label: 'Phone' },
-            { id: 'models', label: 'Models' },
-            { id: 'vault', label: 'Vault' },
-          ] as const
-        ).map((tab) => {
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setActiveTab(tab.id)}
-              className={`min-h-[40px] px-1.5 py-1 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap truncate ${
-                active
-                  ? 'bg-surface-elevated text-primary border border-primary/40'
-                  : 'text-on-surface-muted hover:text-on-surface'
-              }`}
-            >
-              {tab.label}
-            </button>
-          );
-        })}
-      </div>
+      {/* 3-tab switcher (hidden when driven by NavigationRail / NavigationBar) */}
+      {!hideTabBar && (
+        <div
+          role="tablist"
+          aria-label="Workspace panels"
+          className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-bg border border-outline shrink-0"
+        >
+          {(
+            [
+              { id: 'memory', label: 'Tasks', badge: pendingCount },
+              { id: 'models', label: 'Models', badge: 0 },
+              { id: 'vault', label: 'Vault', badge: 0 },
+            ] as const
+          ).map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveTab(tab.id)}
+                className={`min-h-[40px] px-1.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap inline-flex items-center justify-center gap-1.5 ${
+                  active
+                    ? 'bg-surface-elevated text-primary border border-primary/40'
+                    : 'text-on-surface-muted hover:text-on-surface'
+                }`}
+              >
+                <span>{tab.label}</span>
+                {tab.badge > 0 && (
+                  <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-primary-container text-primary text-[10px] font-semibold font-mono-tabular">
+                    {tab.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Dedicated Scroll Area */}
       <div className="flex-1 min-h-0 overflow-y-auto hud-scroll pr-1 pt-0.5">
@@ -947,6 +961,7 @@ export function MemoryAndPermissionsPanel({
             ensembleEnabled={ensembleEnabled}
             ensembleModelIds={ensembleModelIds}
             verifiedModelStatus={verifiedModelStatus}
+            serverProviders={serverProviders}
             localOllamaTags={localOllamaTags}
             voicePersona={voicePersona}
             onChangeVoicePersona={onChangeVoicePersona}

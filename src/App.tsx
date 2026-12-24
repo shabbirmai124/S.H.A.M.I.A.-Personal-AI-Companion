@@ -1,16 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
+  CheckSquare,
   Cpu,
+  Download,
   Globe,
+  Layers,
+  MessageSquare,
   Mic,
   MicOff,
-  PanelRight,
+  MoreVertical,
   RotateCcw,
   Send,
+  Settings,
+  ShieldCheck,
   Square,
+  Trash2,
   User,
   Volume2,
   VolumeX,
+  Waves,
   X,
 } from 'lucide-react';
 import { AccountIdentityModal } from './components/AccountIdentityModal';
@@ -18,6 +26,7 @@ import { HudMessageCard } from './components/HudMessageCard';
 import { MediaBar } from './components/MediaBar';
 import { MemoryAndPermissionsPanel, type PanelTab } from './components/MemoryAndPermissionsPanel';
 import { QuantumCore } from './components/QuantumCore';
+import { SettingsView } from './components/SettingsView';
 import { planLocalToolCalls, runBoundedAgentLoop } from './lib/agentLoop';
 import {
   createOfflineWhisperRecognizer,
@@ -82,9 +91,20 @@ import {
   queryLocalOllama,
   runFreeWebSearch,
 } from './lib/openSourceEngine';
+import {
+  formatAddressSuffix,
+  formatGreeting,
+  formatModelSelectorPillLabel,
+  getRuntimeBadgeMeta,
+  resolveActiveRuntimeMode,
+} from './lib/runtimeMeta';
 import { buildShamiaSystemInstruction } from './lib/shamiaPrompts';
+import { DEFAULT_PROCEDURAL_SKILLS } from './lib/skillStore';
 import { verifyActionPermissionAtExecutor } from './lib/toolExecutor';
-import type { ServerModelVerifyEntry } from './components/OpenSourceModelHub';
+import type {
+  ServerModelVerifyEntry,
+  ServerProviderStatus,
+} from './components/OpenSourceModelHub';
 import type {
   AgentTrace,
   AlarmItem,
@@ -100,13 +120,17 @@ import type {
   PermissionCapability,
   PermissionPolicy,
   PermissionRule,
+  ProceduralSkill,
   ResponseMetrics,
   RoutineItem,
+  RuntimeMode,
   SyllabusItem,
   TaskItem,
   UserIdentityProfile,
   VoicePersona,
 } from './types/shamia';
+
+type AppView = 'chat' | 'tasks' | 'models' | 'vault' | 'settings';
 
 const STORAGE_KEYS = {
   tasks: 'shamia.tasks.v1',
@@ -115,17 +139,20 @@ const STORAGE_KEYS = {
   routine: 'shamia.routine.v1',
   syllabus: 'shamia.syllabus.v1',
   memoryFacts: 'shamia.memoryFacts.v1',
-  messages: 'shamia.messages.v1',
+  skills: 'shamia.skills.v1',
+  messages: 'shamia.messages.v2',
   draftInput: 'shamia.draftInput.v1',
   permissions: 'shamia.permissions.v1',
-  identity: 'shamia.identity.v1',
+  identity: 'shamia.identity.v2',
   controls: 'shamia.controls.v1',
-  modelId: 'shamia.model.v3',
+  modelId: 'shamia.model.v4',
   ollamaUrl: 'shamia.ollama.v1',
-  strictModelMatch: 'shamia.strictModelMatch.v1',
+  strictModelMatch: 'shamia.strictModelMatch.v2',
   ensembleEnabled: 'shamia.ensembleEnabled.v1',
   ensembleModels: 'shamia.ensembleModels.v1',
   voicePersona: 'shamia.voicePersona.v1',
+  webSearch: 'shamia.webSearch.v1',
+  sfxEnabled: 'shamia.sfxEnabled.v1',
 };
 
 const MAX_PERSISTED_MESSAGES = 100;
@@ -156,31 +183,96 @@ function buildMetrics(startMs: number, text: string, exactTokens?: number): Resp
     typeof exactTokens === 'number' && exactTokens > 0
       ? exactTokens
       : Math.max(1, Math.round(text.split(/\s+/).filter(Boolean).length * 1.3));
-  const tokensPerSec = elapsedMs >= 50 ? Math.round((approxTokens / (elapsedMs / 1000)) * 10) / 10 : undefined;
+  // Only report tok/s on realistic neural response timings
+  const rawTps = elapsedMs >= 250 && approxTokens >= 8 ? approxTokens / (elapsedMs / 1000) : 0;
+  const tokensPerSec = rawTps > 0 && rawTps <= 250 ? Math.round(rawTps * 10) / 10 : undefined;
   return { elapsedMs, approxTokens, tokensPerSec };
 }
 
+function defaultRuntimeForModel(model: OpenSourceModelSpec): RuntimeMode {
+  if (model.runtime === 'built-in' || model.id === 'offline-core') return 'OFFLINE_CORE';
+  if (model.runtime === 'webgpu') return 'LITERT_LOCAL';
+  if (model.runtime === 'ollama') return 'OLLAMA_LOCAL';
+  return 'CLOUD_API';
+}
+
 function createWelcomeMessage(addressAs: string, model: OpenSourceModelSpec): HudMessage {
+  const runtimeMode = defaultRuntimeForModel(model);
   return {
     id: createSafeId('msg-welcome'),
     role: 'assistant',
-    text: `Good to see you, ${addressAs || 'Sir'}. How can I help today?`,
+    text: formatGreeting(addressAs),
     timestamp: new Date().toISOString(),
     modelLabel: model.name,
-    source: model.runtime === 'built-in' ? 'offline-core' : 'cloud-gemini',
+    source:
+      runtimeMode === 'OFFLINE_CORE'
+        ? 'offline-core'
+        : runtimeMode === 'LITERT_LOCAL'
+          ? 'webgpu-local'
+          : runtimeMode === 'OLLAMA_LOCAL'
+            ? 'ollama-local'
+            : 'cloud-gemini',
+    runtimeMode,
   };
 }
 
-const QUICK_SUGGESTIONS: Array<{ label: string; prompt: string; search?: boolean }> = [
-  { label: 'Status Report', prompt: 'Status Report' },
-  { label: 'Practice English', prompt: 'Let us practice spoken English together.' },
-  { label: 'I Feel Stressed', prompt: 'I am feeling overwhelmed today and need a calm check-in.' },
-  { label: '4nm vs 6nm Phones', prompt: 'Which phones have a 4nm processor or 6nm processor?', search: true },
-  { label: 'Set Alarm', prompt: 'Set alarm in 5 minutes' },
-  { label: 'Play Music', prompt: 'Play focus music' },
+interface StarterCard {
+  title: string;
+  subtitle: string;
+  prompt: string;
+  search?: boolean;
+}
+
+const STARTER_CARDS: StarterCard[] = [
+  {
+    title: 'Daily Briefing',
+    subtitle: 'Recall saved memory and pending tasks in parallel',
+    prompt: 'Give me a briefing of my memory and pending tasks.',
+  },
+  {
+    title: 'Plan My Day',
+    subtitle: 'Build a focused schedule from your routine & syllabus',
+    prompt: 'Help me plan a focused study schedule for today.',
+  },
+  {
+    title: 'Practice English',
+    subtitle: 'Get natural phrasing and grammar feedback inline',
+    prompt: 'Let us practice spoken English together.',
+  },
+  {
+    title: 'Quick Math',
+    subtitle: 'Exact offline arithmetic and percentage calculations',
+    prompt: 'What is 25% of 400?',
+  },
+  {
+    title: 'Calm Check-In',
+    subtitle: 'Supportive reset with guided 4-4-6 breathing',
+    prompt: 'I am feeling overwhelmed today and need a calm check-in.',
+  },
+  {
+    title: '5-Min Focus Timer',
+    subtitle: 'Set a quick browser countdown reminder',
+    prompt: 'Set alarm in 5 minutes',
+  },
 ];
 
+function viewToPanelTab(view: AppView): PanelTab {
+  switch (view) {
+    case 'models':
+      return 'models';
+    case 'vault':
+      return 'vault';
+    case 'tasks':
+    default:
+      return 'memory';
+  }
+}
+
 export default function App() {
+  const [activeView, setActiveView] = useState<AppView>('chat');
+  const [overflowMenuOpen, setOverflowMenuOpen] = useState(false);
+  const [confirmWipeInMenu, setConfirmWipeInMenu] = useState(false);
+
   const [identity, setIdentity] = useState<UserIdentityProfile>(() =>
     loadStoredJson(STORAGE_KEYS.identity, DEFAULT_USER_IDENTITY)
   );
@@ -202,6 +294,9 @@ export default function App() {
   const [memoryFacts, setMemoryFacts] = useState<MemoryFact[]>(() =>
     loadStoredJson(STORAGE_KEYS.memoryFacts, INITIAL_MEMORY_FACTS)
   );
+  const [skills, setSkills] = useState<ProceduralSkill[]>(() =>
+    loadStoredJson(STORAGE_KEYS.skills, DEFAULT_PROCEDURAL_SKILLS)
+  );
   const [permissions, setPermissions] = useState<PermissionRule[]>(() =>
     loadStoredJson(STORAGE_KEYS.permissions, DEFAULT_PERMISSION_RULES)
   );
@@ -209,16 +304,20 @@ export default function App() {
     loadStoredJson(STORAGE_KEYS.controls, DEFAULT_DEVICE_CONTROLS)
   );
   const [selectedModelId, setSelectedModelId] = useState<string>(() =>
-    loadStoredJson(STORAGE_KEYS.modelId, 'gemma-4-free')
+    loadStoredJson(STORAGE_KEYS.modelId, 'offline-core')
   );
   const [voicePersona, setVoicePersona] = useState<VoicePersona>(() =>
     loadStoredJson(STORAGE_KEYS.voicePersona, 'female')
   );
-  const [rightTab, setRightTab] = useState<PanelTab>('memory');
   const [ollamaUrl, setOllamaUrl] = useState<string>(() =>
     loadStoredJson(STORAGE_KEYS.ollamaUrl, 'http://127.0.0.1:11434')
   );
-  const [webSearchEnabled, setWebSearchEnabled] = useState<boolean>(true);
+  const [webSearchEnabled, setWebSearchEnabled] = useState<boolean>(() =>
+    loadStoredJson(STORAGE_KEYS.webSearch, false)
+  );
+  const [sfxEnabled, setSfxEnabled] = useState<boolean>(() =>
+    loadStoredJson(STORAGE_KEYS.sfxEnabled, true)
+  );
   const [ensembleEnabled, setEnsembleEnabled] = useState<boolean>(() =>
     loadStoredJson(STORAGE_KEYS.ensembleEnabled, false)
   );
@@ -233,13 +332,18 @@ export default function App() {
   const [messages, setMessages] = useState<HudMessage[]>(() => {
     const stored = loadStoredJson<HudMessage[]>(STORAGE_KEYS.messages, []);
     if (Array.isArray(stored) && stored.length > 0) {
-      return stored;
+      const cleaned = stored.filter((m) => !m.provenance?.blockedByStrictMode);
+      if (cleaned.length > 0) {
+        return cleaned;
+      }
     }
-    const initialId = loadStoredJson(STORAGE_KEYS.modelId, 'gemma-4-free');
+    const initialId = loadStoredJson(STORAGE_KEYS.modelId, 'offline-core');
     const initialModel =
-      OPEN_SOURCE_MODEL_CATALOG.find((m) => m.id === initialId) || OPEN_SOURCE_MODEL_CATALOG[0];
+      OPEN_SOURCE_MODEL_CATALOG.find((m) => m.id === initialId) ||
+      OPEN_SOURCE_MODEL_CATALOG.find((m) => m.id === 'offline-core') ||
+      OPEN_SOURCE_MODEL_CATALOG[0];
     const initialIdentity = loadStoredJson(STORAGE_KEYS.identity, DEFAULT_USER_IDENTITY);
-    return [createWelcomeMessage(initialIdentity.addressAs || 'Sir', initialModel)];
+    return [createWelcomeMessage(initialIdentity.addressAs, initialModel)];
   });
 
   const [inputText, setInputText] = useState<string>(() =>
@@ -250,7 +354,6 @@ export default function App() {
   const [isThinking, setIsThinking] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [voiceOutputEnabled, setVoiceOutputEnabled] = useState(true);
-  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
@@ -264,13 +367,15 @@ export default function App() {
   const [trackIndex, setTrackIndex] = useState(0);
   const [musicVolume, setMusicVolume] = useState(0.25);
 
-  // Live Verification State
+  // Live Verification State — default Strict Mode OFF so prompts never dead-end
   const [strictModelMatch, setStrictModelMatch] = useState<boolean>(() =>
-    loadStoredJson(STORAGE_KEYS.strictModelMatch, true)
+    loadStoredJson(STORAGE_KEYS.strictModelMatch, false)
   );
   const [verifiedModelStatus, setVerifiedModelStatus] = useState<
     Record<string, ServerModelVerifyEntry>
   >({});
+  const [serverProviders, setServerProviders] = useState<ServerProviderStatus>({});
+  const [fallbackBanner, setFallbackBanner] = useState<string | null>(null);
   const [localOllamaTags, setLocalOllamaTags] = useState<string[]>([]);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [isOnline, setIsOnline] = useState(() =>
@@ -284,6 +389,7 @@ export default function App() {
   const abortControllerRef = useRef<AbortController | null>(null);
   const activeRequestIdRef = useRef<number>(0);
   const requestStartMsRef = useRef<number>(0);
+  const overflowRef = useRef<HTMLDivElement | null>(null);
 
   const permissionMap = useMemo(() => policiesRecordFromRules(permissions), [permissions]);
   const selectedModel: OpenSourceModelSpec = useMemo(() => {
@@ -291,9 +397,111 @@ export default function App() {
     return (
       customList.find((m) => m.id === selectedModelId) ||
       OPEN_SOURCE_MODEL_CATALOG.find((m) => m.id === selectedModelId) ||
+      OPEN_SOURCE_MODEL_CATALOG.find((m) => m.id === 'offline-core') ||
       OPEN_SOURCE_MODEL_CATALOG[0]
     );
   }, [selectedModelId]);
+
+  const hasAnyCloudProvider = Boolean(
+    serverProviders.googleGeminiFallback ||
+      serverProviders.googleGemmaApi ||
+      serverProviders.openRouter ||
+      serverProviders.nvidiaNim ||
+      serverProviders.huggingfaceRouter ||
+      serverProviders.serverOllama
+  );
+
+  const activeRuntimeMode: RuntimeMode = useMemo(
+    () =>
+      resolveActiveRuntimeMode({
+        selectedModel,
+        loadedBrowserModelId: browserModelRunner.getLoadedModelId(),
+        hasNativePipeline: browserModelRunner.hasNativePipeline(),
+        localOllamaTags,
+        webSearchEnabled,
+        isOnline,
+        hasCloudProvider: hasAnyCloudProvider,
+        doesMatchOllamaTag: doesBackendModelMatch,
+      }),
+    [hasAnyCloudProvider, isOnline, localOllamaTags, selectedModel, webSearchEnabled]
+  );
+
+  const activeRuntimeBadge = useMemo(
+    () => getRuntimeBadgeMeta(activeRuntimeMode),
+    [activeRuntimeMode]
+  );
+
+  const modelPillLabel = useMemo(
+    () =>
+      formatModelSelectorPillLabel(selectedModel, activeRuntimeMode, {
+        enabled: ensembleEnabled,
+        count: ensembleModelIds.length,
+      }),
+    [activeRuntimeMode, ensembleEnabled, ensembleModelIds.length, selectedModel]
+  );
+
+  // Real-time connection health dot next to header model selector
+  const modelHealthStatus = useMemo(() => {
+    const isBuiltIn = selectedModel.runtime === 'built-in' || selectedModel.id === 'offline-core';
+    const isLoadedInBrowser =
+      browserModelRunner.getLoadedModelId() === selectedModel.id &&
+      browserModelRunner.hasNativePipeline();
+    const hasExactOllama = Boolean(
+      selectedModel.ollamaTag &&
+        localOllamaTags.some((tag) => doesBackendModelMatch(selectedModel.ollamaTag!, tag))
+    );
+    const serverVerify = verifiedModelStatus[selectedModel.id];
+    const exactLive =
+      isBuiltIn ||
+      isLoadedInBrowser ||
+      hasExactOllama ||
+      Boolean(serverVerify?.exactWeightsAvailableOnline);
+    const fallbackReady = Boolean(
+      serverProviders.googleGeminiFallback ||
+        serverProviders.googleGemmaApi ||
+        serverProviders.openRouter ||
+        serverProviders.nvidiaNim ||
+        serverProviders.huggingfaceRouter ||
+        serverProviders.serverOllama
+    );
+
+    if (exactLive && !fallbackBanner) {
+      return {
+        dotClass: 'bg-success',
+        label: isBuiltIn ? 'Connected (Offline Core)' : 'Connected (Exact Weights)',
+      };
+    }
+    if (fallbackBanner || (isOnline && fallbackReady && !strictModelMatch)) {
+      return {
+        dotClass: 'bg-warning',
+        label: fallbackBanner || 'Fallback provider ready',
+      };
+    }
+    return {
+      dotClass: 'bg-error',
+      label: !isOnline
+        ? 'Disconnected (offline)'
+        : 'No API key, Ollama, or ONNX connected — replies use Offline Core',
+    };
+  }, [
+    fallbackBanner,
+    isOnline,
+    localOllamaTags,
+    selectedModel,
+    serverProviders,
+    strictModelMatch,
+    verifiedModelStatus,
+  ]);
+
+  const pendingTaskCount = useMemo(
+    () => tasks.filter((t) => !t.completed).length,
+    [tasks]
+  );
+
+  const hasUserMessages = useMemo(
+    () => messages.some((m) => m.role === 'user'),
+    [messages]
+  );
 
   const hasPendingApproval = useMemo(
     () => messages.some((m) => m.pendingAction?.status === 'pending'),
@@ -310,7 +518,13 @@ export default function App() {
           ? 'awaiting-permission'
           : 'idle';
 
-  const addr = identity.addressAs.trim() || 'Sir';
+  const addr = identity.addressAs.trim();
+  const addrSuffix = formatAddressSuffix(addr);
+
+  // Sync SFX setting
+  useEffect(() => {
+    shamiaAudio.setSfxEnabled(sfxEnabled);
+  }, [sfxEnabled]);
 
   // Local persistence
   useEffect(() => saveStoredJson(STORAGE_KEYS.identity, identity), [identity]);
@@ -320,6 +534,7 @@ export default function App() {
   useEffect(() => saveStoredJson(STORAGE_KEYS.routine, routine), [routine]);
   useEffect(() => saveStoredJson(STORAGE_KEYS.syllabus, syllabus), [syllabus]);
   useEffect(() => saveStoredJson(STORAGE_KEYS.memoryFacts, memoryFacts), [memoryFacts]);
+  useEffect(() => saveStoredJson(STORAGE_KEYS.skills, skills), [skills]);
   useEffect(() => saveStoredJson(STORAGE_KEYS.permissions, permissions), [permissions]);
   useEffect(() => saveStoredJson(STORAGE_KEYS.controls, deviceControls), [deviceControls]);
   useEffect(() => saveStoredJson(STORAGE_KEYS.modelId, selectedModelId), [selectedModelId]);
@@ -328,10 +543,25 @@ export default function App() {
   useEffect(() => saveStoredJson(STORAGE_KEYS.strictModelMatch, strictModelMatch), [strictModelMatch]);
   useEffect(() => saveStoredJson(STORAGE_KEYS.ensembleEnabled, ensembleEnabled), [ensembleEnabled]);
   useEffect(() => saveStoredJson(STORAGE_KEYS.ensembleModels, ensembleModelIds), [ensembleModelIds]);
+  useEffect(() => saveStoredJson(STORAGE_KEYS.webSearch, webSearchEnabled), [webSearchEnabled]);
+  useEffect(() => saveStoredJson(STORAGE_KEYS.sfxEnabled, sfxEnabled), [sfxEnabled]);
   useEffect(() => saveStoredJson(STORAGE_KEYS.draftInput, inputText), [inputText]);
   useEffect(() => {
     saveStoredJson(STORAGE_KEYS.messages, messages.slice(-MAX_PERSISTED_MESSAGES));
   }, [messages]);
+
+  // Close overflow menu on outside click
+  useEffect(() => {
+    if (!overflowMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (overflowRef.current && !overflowRef.current.contains(e.target as Node)) {
+        setOverflowMenuOpen(false);
+        setConfirmWipeInMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [overflowMenuOpen]);
 
   // Lifecycle-aware animation pause
   useEffect(() => {
@@ -340,16 +570,24 @@ export default function App() {
     return () => document.removeEventListener('visibilitychange', onVisChange);
   }, []);
 
-  // Verify live server models
+  // Verify live server models & preflight provider readiness
   useEffect(() => {
     let cancelled = false;
     fetch('/api/models/verify')
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { models?: Record<string, ServerModelVerifyEntry> } | null) => {
-        if (!cancelled && data?.models) {
-          setVerifiedModelStatus(data.models);
+      .then(
+        (
+          data: {
+            models?: Record<string, ServerModelVerifyEntry>;
+            providers?: ServerProviderStatus;
+          } | null
+        ) => {
+          if (!cancelled) {
+            if (data?.models) setVerifiedModelStatus(data.models);
+            if (data?.providers) setServerProviders(data.providers);
+          }
         }
-      })
+      )
       .catch(() => {
         // Offline or unreachable server
       });
@@ -391,7 +629,7 @@ export default function App() {
         if (fired) {
           const alarmRef: AlarmItem = fired;
           shamiaAudio.playChime();
-          const notice = `Excuse the interruption, ${addr}. Your alarm "${alarmRef.label}" is ringing now.`;
+          const notice = `Your alarm "${alarmRef.label}" is ringing now${addrSuffix}.`;
           setMessages((msgs) => [
             ...msgs,
             {
@@ -400,6 +638,7 @@ export default function App() {
               text: notice,
               timestamp: new Date().toISOString(),
               source: 'offline-core',
+              runtimeMode: 'OFFLINE_CORE',
             },
           ]);
           setLiveAnnouncement(`Alarm ringing: ${alarmRef.label}`);
@@ -414,7 +653,7 @@ export default function App() {
       });
     }, 1000);
     return () => window.clearInterval(interval);
-  }, [addr, voiceOutputEnabled, voicePersona]);
+  }, [addrSuffix, voiceOutputEnabled, voicePersona]);
 
   // Online/offline + Battery API listeners + audio disposal
   useEffect(() => {
@@ -471,8 +710,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    logEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, isThinking]);
+    if (activeView === 'chat' && hasUserMessages) {
+      logEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [activeView, hasUserMessages, messages, isThinking]);
 
   const speakReply = useCallback(
     (text: string) => {
@@ -503,24 +744,23 @@ export default function App() {
       setInterimVoice('');
     }
     setIsThinking(false);
-    setLiveAnnouncement(
-      wasThinking ? `Generation stopped after ${elapsedMs}ms.` : 'Stopped.'
-    );
+    setLiveAnnouncement(wasThinking ? `Generation stopped after ${elapsedMs}ms.` : 'Stopped.');
     if (wasThinking) {
       setMessages((prev) => [
         ...prev,
         {
           id: createSafeId('msg-stop'),
           role: 'assistant',
-          text: `Response stopped immediately, ${addr}. Ready whenever you are.`,
+          text: `Response stopped immediately${addrSuffix}. Ready whenever you are.`,
           timestamp: new Date().toISOString(),
           modelLabel: selectedModel.name,
           source: selectedModel.runtime === 'built-in' ? 'offline-core' : 'cloud-gemini',
-          metrics: elapsedMs > 0 ? { elapsedMs } : undefined,
+          runtimeMode: activeRuntimeMode,
+          metrics: elapsedMs > 0 ? { elapsedMs, approxTokens: 0 } : undefined,
         },
       ]);
     }
-  }, [addr, isListening, isThinking, selectedModel.name, selectedModel.runtime]);
+  }, [activeRuntimeMode, addrSuffix, isListening, isThinking, selectedModel.name, selectedModel.runtime]);
 
   const handleNewChat = useCallback(() => {
     activeRequestIdRef.current += 1;
@@ -532,18 +772,10 @@ export default function App() {
     setIsSpeaking(false);
     setIsThinking(false);
     setErrorBanner(null);
-    setMessages([
-      {
-        id: createSafeId('msg-welcome'),
-        role: 'assistant',
-        text: `Fresh conversation started with **${selectedModel.name}**, ${addr}.`,
-        timestamp: new Date().toISOString(),
-        modelLabel: selectedModel.name,
-        source: selectedModel.runtime === 'built-in' ? 'offline-core' : 'cloud-gemini',
-      },
-    ]);
+    setActiveView('chat');
+    setMessages([createWelcomeMessage(addr, selectedModel)]);
     setLiveAnnouncement(`Started new chat with ${selectedModel.name}.`);
-  }, [addr, selectedModel.name, selectedModel.runtime]);
+  }, [addr, selectedModel]);
 
   const handleSelectModel = useCallback(
     (spec: OpenSourceModelSpec) => {
@@ -557,38 +789,49 @@ export default function App() {
       setIsThinking(false);
       setSelectedModelId(spec.id);
       setEnsembleEnabled(false);
+      setFallbackBanner(null);
+      const nextMode = defaultRuntimeForModel(spec);
       setMessages((prev) => [
         ...prev,
         {
           id: createSafeId('msg-switch'),
           role: 'assistant',
-          text: `Switched to **${spec.name}**, ${addr}.`,
+          text: `Switched to **${spec.name}**${addrSuffix}.`,
           timestamp: new Date().toISOString(),
           modelLabel: spec.name,
-          source: spec.runtime === 'built-in' ? 'offline-core' : 'cloud-gemini',
+          source:
+            nextMode === 'OFFLINE_CORE'
+              ? 'offline-core'
+              : nextMode === 'LITERT_LOCAL'
+                ? 'webgpu-local'
+                : nextMode === 'OLLAMA_LOCAL'
+                  ? 'ollama-local'
+                  : 'cloud-gemini',
+          runtimeMode: nextMode,
         },
       ]);
       setLiveAnnouncement(`Active model changed to ${spec.name}.`);
     },
-    [addr]
+    [addrSuffix]
   );
 
   const handleFallbackNotice = useCallback((reason: string) => {
     setLiveAnnouncement(reason);
   }, []);
 
-  // Escape key cancels active response/voice OR closes modal/drawer
+  // Escape key cancels active response/voice or closes modal/menu
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      if (overflowMenuOpen) {
+        e.preventDefault();
+        setOverflowMenuOpen(false);
+        setConfirmWipeInMenu(false);
+        return;
+      }
       if (profileModalOpen) {
         e.preventDefault();
         setProfileModalOpen(false);
-        return;
-      }
-      if (mobileDrawerOpen) {
-        e.preventDefault();
-        setMobileDrawerOpen(false);
         return;
       }
       if (isThinking || isSpeaking || isListening) {
@@ -598,7 +841,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleStopResponse, isListening, isSpeaking, isThinking, mobileDrawerOpen, profileModalOpen]);
+  }, [handleStopResponse, isListening, isSpeaking, isThinking, overflowMenuOpen, profileModalOpen]);
 
   const updatePermissionPolicy = useCallback(
     (capability: PermissionCapability, policy: PermissionPolicy) => {
@@ -638,14 +881,14 @@ export default function App() {
           if (!cleanPhone) {
             return {
               ok: false,
-              text: `I need at least 3 valid digits to dial that number, ${addr}.`,
+              text: `I need at least 3 valid digits to dial that number${addrSuffix}.`,
               updatedPayload: clonedPayload,
             };
           }
           clonedPayload.phoneNumber = cleanPhone;
           return {
             ok: true,
-            text: `Dialer ready for ${cleanPhone}, ${addr}. Select the dial link below to place the call.`,
+            text: `Dialer ready for ${cleanPhone}${addrSuffix}. Select the dial link below to place the call.`,
             updatedPayload: clonedPayload,
           };
         }
@@ -653,7 +896,7 @@ export default function App() {
           const appName = String(clonedPayload.appName || 'Application');
           return {
             ok: true,
-            text: `${appName} launch authorized, ${addr}. Select the launch link below to open it.`,
+            text: `${appName} launch authorized${addrSuffix}. Select the launch link below to open it.`,
             updatedPayload: clonedPayload,
           };
         }
@@ -662,7 +905,7 @@ export default function App() {
           setDeviceControls((prev) => ({ ...prev, wifi: enabled }));
           return {
             ok: true,
-            text: `Wi-Fi has been switched ${enabled ? 'on' : 'off'}, ${addr}.`,
+            text: `Wi-Fi has been switched ${enabled ? 'on' : 'off'}${addrSuffix}.`,
             updatedPayload: clonedPayload,
           };
         }
@@ -671,7 +914,7 @@ export default function App() {
           setDeviceControls((prev) => ({ ...prev, bluetooth: enabled }));
           return {
             ok: true,
-            text: `Bluetooth has been switched ${enabled ? 'on' : 'off'}, ${addr}.`,
+            text: `Bluetooth has been switched ${enabled ? 'on' : 'off'}${addrSuffix}.`,
             updatedPayload: clonedPayload,
           };
         }
@@ -680,7 +923,7 @@ export default function App() {
           setDeviceControls((prev) => ({ ...prev, dnd: enabled }));
           return {
             ok: true,
-            text: `Do Not Disturb is now ${enabled ? 'enabled' : 'disabled'}, ${addr}.`,
+            text: `Do Not Disturb is now ${enabled ? 'enabled' : 'disabled'}${addrSuffix}.`,
             updatedPayload: clonedPayload,
           };
         }
@@ -689,7 +932,7 @@ export default function App() {
           setDeviceControls((prev) => ({ ...prev, flashlight: enabled }));
           return {
             ok: true,
-            text: `Flashlight beam is now ${enabled ? 'on' : 'off'}, ${addr}.`,
+            text: `Flashlight beam is now ${enabled ? 'on' : 'off'}${addrSuffix}.`,
             updatedPayload: clonedPayload,
           };
         }
@@ -699,7 +942,7 @@ export default function App() {
           setDeviceControls((prev) => ({ ...prev, brightness: level }));
           return {
             ok: true,
-            text: `Display brightness adjusted to ${level}%, ${addr}.`,
+            text: `Display brightness adjusted to ${level}%${addrSuffix}.`,
             updatedPayload: clonedPayload,
           };
         }
@@ -715,8 +958,8 @@ export default function App() {
           return {
             ok: started,
             text: started
-              ? `Now playing "${track.title}", ${addr}.`
-              : `Audio output could not start in this browser context, ${addr}.`,
+              ? `Now playing "${track.title}"${addrSuffix}.`
+              : `Audio output could not start in this browser context${addrSuffix}.`,
             updatedPayload: clonedPayload,
           };
         }
@@ -730,7 +973,7 @@ export default function App() {
           setAlarms((prev) => addAlarmItem(prev, label, triggerAt));
           return {
             ok: true,
-            text: `Alarm "${label}" is armed for ${formattedTime}, ${addr}.`,
+            text: `Alarm "${label}" is armed for ${formattedTime}${addrSuffix}.`,
             updatedPayload: clonedPayload,
           };
         }
@@ -740,7 +983,7 @@ export default function App() {
           setTasks((prev) => addTaskItem(prev, title, priority));
           return {
             ok: true,
-            text: `Priority "${title}" saved to your ledger, ${addr}.`,
+            text: `Priority "${title}" saved to your ledger${addrSuffix}.`,
             updatedPayload: clonedPayload,
           };
         }
@@ -748,7 +991,7 @@ export default function App() {
           setTasks((prev) => clearCompletedTaskItems(prev));
           return {
             ok: true,
-            text: `Completed tasks have been cleared, ${addr}.`,
+            text: `Completed tasks have been cleared${addrSuffix}.`,
             updatedPayload: clonedPayload,
           };
         }
@@ -757,19 +1000,19 @@ export default function App() {
           setNotes((prev) => addNoteItem(prev, content));
           return {
             ok: true,
-            text: `Note archived locally, ${addr}.`,
+            text: `Note archived locally${addrSuffix}.`,
             updatedPayload: clonedPayload,
           };
         }
         default:
           return {
             ok: true,
-            text: `Action completed, ${addr}.`,
+            text: `Action completed${addrSuffix}.`,
             updatedPayload: clonedPayload,
           };
       }
     },
-    [addr, musicVolume, permissionMap, trackIndex]
+    [addrSuffix, musicVolume, permissionMap, trackIndex]
   );
 
   const stageOrExecuteAction = useCallback(
@@ -787,7 +1030,7 @@ export default function App() {
           status: 'blocked',
           createdAt: new Date().toISOString(),
         };
-        const text = `Permission for "${proposed.title}" is set to Deny in your Vault, ${addr}. Blocked at the executor layer.`;
+        const text = `Permission for "${proposed.title}" is set to Deny in your Vault${addrSuffix}. Blocked at the executor layer.`;
         setMessages((prev) => [
           ...prev,
           {
@@ -796,6 +1039,7 @@ export default function App() {
             text,
             timestamp: new Date().toISOString(),
             source: 'permission-gate',
+            runtimeMode: 'OFFLINE_CORE',
             pendingAction: blocked,
           },
         ]);
@@ -824,6 +1068,7 @@ export default function App() {
             text: outcome.text,
             timestamp: new Date().toISOString(),
             source: outcome.ok ? 'offline-core' : 'permission-gate',
+            runtimeMode: 'OFFLINE_CORE',
             pendingAction: finalAction,
           },
         ]);
@@ -838,7 +1083,7 @@ export default function App() {
         createdAt: new Date().toISOString(),
       };
       const text =
-        pendingPromptText || `Awaiting your authorization for "${proposed.title}", ${addr}.`;
+        pendingPromptText || `Awaiting your authorization for "${proposed.title}"${addrSuffix}.`;
       setMessages((prev) => [
         ...prev,
         {
@@ -847,12 +1092,13 @@ export default function App() {
           text,
           timestamp: new Date().toISOString(),
           source: 'permission-gate',
+          runtimeMode: 'OFFLINE_CORE',
           pendingAction: pending,
         },
       ]);
       speakReply(text);
     },
-    [addr, executeAuthorizedAction, permissionMap, speakReply]
+    [addrSuffix, executeAuthorizedAction, permissionMap, speakReply]
   );
 
   const handleResolvePendingAction = useCallback(
@@ -863,7 +1109,7 @@ export default function App() {
       overridePhone?: string
     ) => {
       if (decision === 'deny') {
-        const denyText = `Understood, ${addr}. I have declined "${action.title}" and respected your permission.`;
+        const denyText = `Understood${addrSuffix}. I have declined "${action.title}" and respected your permission.`;
         setMessages((prev) => [
           ...prev.map((m) =>
             m.id === messageId && m.pendingAction
@@ -876,6 +1122,7 @@ export default function App() {
             text: denyText,
             timestamp: new Date().toISOString(),
             source: 'permission-gate',
+            runtimeMode: 'OFFLINE_CORE',
           },
         ]);
         speakReply(denyText);
@@ -908,11 +1155,12 @@ export default function App() {
           text: outcome.text,
           timestamp: new Date().toISOString(),
           source: 'permission-gate',
+          runtimeMode: 'OFFLINE_CORE',
         },
       ]);
       speakReply(outcome.text);
     },
-    [addr, executeAuthorizedAction, speakReply, updatePermissionPolicy]
+    [addrSuffix, executeAuthorizedAction, speakReply, updatePermissionPolicy]
   );
 
   const applyDirectMemoryMutation = useCallback(
@@ -948,6 +1196,7 @@ export default function App() {
       const startMs = Date.now();
       requestStartMsRef.current = startMs;
 
+      setActiveView('chat');
       setErrorBanner(null);
       setInputText('');
 
@@ -973,8 +1222,11 @@ export default function App() {
         /\b(which\s+(?:ai\s+)?model|what\s+(?:ai\s+)?model|model\s+am\s+i\s+using|model\s+are\s+you|active\s+model|current\s+model|running\s+on\s+right\s+now)\b/i.test(
           trimmed
         );
+      const searchAllowed = webSearchEnabled || Boolean(options?.forceWebSearch);
       const wantsSearch =
-        !isModelCheckQuery && shouldTriggerLiveSearch(trimmed, options?.forceWebSearch);
+        !isModelCheckQuery &&
+        searchAllowed &&
+        shouldTriggerLiveSearch(trimmed, options?.forceWebSearch);
 
       // 1. Instant local device & action intent engine
       if (!wantsSearch && !isModelCheckQuery) {
@@ -992,7 +1244,7 @@ export default function App() {
           if (local.directMemoryMutation) {
             const memVerdict = evaluatePermission(permissionMap, 'manage_memory');
             if (memVerdict === 'deny') {
-              const refusal = `Memory storage is set to Deny in your Permission Vault, ${addr}.`;
+              const refusal = `Memory storage is set to Deny in your Permission Vault${addrSuffix}.`;
               setMessages((prev) => [
                 ...prev,
                 {
@@ -1001,7 +1253,8 @@ export default function App() {
                   text: refusal,
                   timestamp: new Date().toISOString(),
                   source: 'permission-gate',
-                  modelLabel: selectedModel.name,
+                  runtimeMode: 'OFFLINE_CORE',
+                  modelLabel: 'Offline Core',
                   metrics: buildMetrics(startMs, refusal),
                 },
               ]);
@@ -1060,7 +1313,8 @@ export default function App() {
                 text: local.replyText!,
                 timestamp: new Date().toISOString(),
                 source: 'offline-core',
-                modelLabel: selectedModel.name,
+                runtimeMode: 'OFFLINE_CORE',
+                modelLabel: 'Offline Core',
                 metrics: buildMetrics(startMs, local.replyText!),
               },
             ]);
@@ -1071,13 +1325,13 @@ export default function App() {
         }
       }
 
-      // 2. Bounded Hermes-style agent loop (plan -> tool_call -> observe -> reflect)
+      // 2. Bounded agent loop (plan -> tool_call -> observe -> reflect)
       setIsThinking(true);
       setLiveAnnouncement(`Generating response with ${selectedModel.name}...`);
 
       try {
         const planned = planLocalToolCalls(trimmed, {
-          webSearchEnabled: webSearchEnabled || Boolean(options?.forceWebSearch),
+          webSearchEnabled: searchAllowed,
           isOnline,
         });
 
@@ -1086,35 +1340,48 @@ export default function App() {
         let agentTrace: AgentTrace | undefined;
 
         const nonSearchCalls = planned.calls.filter((c) => c.toolName !== 'web_search');
-        const shouldRunLoop =
-          nonSearchCalls.length > 0 || (wantsSearch && webSearchEnabled && isOnline);
+        const shouldRunLoop = nonSearchCalls.length > 0 || (wantsSearch && isOnline);
 
         if (shouldRunLoop) {
           const callsToRun = [...planned.calls];
-          if (
-            wantsSearch &&
-            webSearchEnabled &&
-            isOnline &&
-            !callsToRun.some((c) => c.toolName === 'web_search')
-          ) {
+          let effectivePlan = planned.plan;
+          if (wantsSearch && isOnline && !callsToRun.some((c) => c.toolName === 'web_search')) {
             callsToRun.push({
               toolName: 'web_search',
               args: { query: trimmed },
               reason: 'Fetch and deduplicate cited web sources',
             });
+            effectivePlan =
+              callsToRun.length === 1
+                ? 'I will run cited web search, verify the results, and synthesize a grounded answer.'
+                : `${planned.plan.replace(/\.$/, '')} and run cited web search.`;
           }
 
           const loopResult = await runBoundedAgentLoop({
-            plan: planned.plan,
+            plan: effectivePlan,
+            query: trimmed,
             calls: callsToRun,
+            skills,
+            onSkillLearned: (_skill, allSkills) => {
+              setSkills(allSkills);
+            },
             ctx: {
               policies: permissionMap,
               notes,
               tasks,
               memoryFacts,
-              webSearchEnabled,
+              webSearchEnabled: searchAllowed,
               isOnline,
               signal: controller.signal,
+              onCreateTask: (title, priority) => {
+                setTasks((prev) => addTaskItem(prev, title, priority));
+              },
+              onCreateNote: (content) => {
+                setNotes((prev) => addNoteItem(prev, content));
+              },
+              onSaveMemory: (key, value, category) => {
+                setMemoryFacts((prev) => addMemoryFact(prev, key, value, category));
+              },
               onWebSearch: async (query, sig) => {
                 const res = await runFreeWebSearch(query, sig);
                 groundingLinks = res.links;
@@ -1126,8 +1393,10 @@ export default function App() {
 
           if (requestId !== activeRequestIdRef.current || controller.signal.aborted) return;
           agentTrace = loopResult.trace;
+          if (loopResult.updatedSkills && loopResult.updatedSkills !== skills) {
+            setSkills(loopResult.updatedSkills);
+          }
 
-          // Direct deterministic answer when only local tools (calculate / read_memory / read_notes) were requested
           const onlyLocalDeterministic =
             loopResult.observations.length > 0 &&
             callsToRun.every(
@@ -1138,9 +1407,7 @@ export default function App() {
             );
 
           if (onlyLocalDeterministic) {
-            const answer = loopResult.observations
-              .map((obs) => obs.observation)
-              .join('\n\n');
+            const answer = loopResult.observations.map((obs) => obs.observation).join('\n\n');
             setMessages((prev) => [
               ...prev,
               {
@@ -1150,6 +1417,7 @@ export default function App() {
                 timestamp: new Date().toISOString(),
                 intent: detectedIntent,
                 source: 'offline-core',
+                runtimeMode: 'OFFLINE_CORE',
                 modelLabel: 'Offline Core (Deterministic Tools)',
                 agentTrace,
                 metrics: buildMetrics(startMs, answer),
@@ -1192,6 +1460,7 @@ export default function App() {
               timestamp: new Date().toISOString(),
               intent: detectedIntent,
               source: 'webgpu-local',
+              runtimeMode: groundingLinks.length > 0 ? 'WEB_GROUNDED' : 'LITERT_LOCAL',
               modelLabel: selectedModel.name,
               provenance,
               groundingLinks,
@@ -1259,6 +1528,7 @@ export default function App() {
               timestamp: new Date().toISOString(),
               intent: detectedIntent,
               source: 'ollama-local',
+              runtimeMode: groundingLinks.length > 0 ? 'WEB_GROUNDED' : 'OLLAMA_LOCAL',
               modelLabel: selectedModel.name,
               provenance,
               groundingLinks,
@@ -1272,8 +1542,12 @@ export default function App() {
           return;
         }
 
+        // Skip unnecessary network call when using Offline Core without active search
+        const isPureOfflineCore =
+          !ensembleEnabled && selectedModel.id === 'offline-core' && !wantsSearch;
+
         // Engine C: Backend Router (/api/shamia/chat)
-        if (isOnline) {
+        if (isOnline && !isPureOfflineCore) {
           try {
             const res = await fetch('/api/shamia/chat', {
               method: 'POST',
@@ -1294,7 +1568,7 @@ export default function App() {
                   .filter((s) => !s.completed)
                   .map((s) => `${s.courseCode} ${s.courseTitle}: ${s.topic}`),
                 memoryFacts: memoryFactLines,
-                useResearch: wantsSearch && webSearchEnabled,
+                useResearch: wantsSearch,
                 ensembleEnabled,
                 ensembleModelIds,
               }),
@@ -1309,6 +1583,9 @@ export default function App() {
               activeModelId?: string;
               requestedModelId?: string;
               blockedByStrictMode?: boolean;
+              fallbackUsed?: boolean;
+              fallbackModel?: string;
+              fallbackNotice?: string;
               provenance?: ModelExecutionProvenance;
               proposedAction?: Omit<PendingAction, 'id' | 'status' | 'createdAt'>;
               directMemoryMutation?:
@@ -1326,6 +1603,12 @@ export default function App() {
                 return;
               }
 
+              if (data.fallbackUsed && data.fallbackNotice) {
+                setFallbackBanner(data.fallbackNotice);
+              } else {
+                setFallbackBanner(null);
+              }
+
               if (
                 data.directMemoryMutation &&
                 evaluatePermission(permissionMap, 'manage_memory') === 'allow'
@@ -1339,8 +1622,31 @@ export default function App() {
               }
 
               const confirmedLabel = data.modelLabel || selectedModel.name;
-              const finalReply = data.replyText || `How can I help further, ${addr}?`;
+              const finalReply = data.replyText || `How can I help further${addrSuffix}?`;
               const metrics = buildMetrics(startMs, finalReply);
+              const mergedLinks =
+                data.groundingLinks && data.groundingLinks.length > 0
+                  ? data.groundingLinks
+                  : groundingLinks;
+              const msgSource =
+                data.source ||
+                (selectedModel.id === 'offline-core'
+                  ? mergedLinks.length > 0
+                    ? 'cloud-research'
+                    : 'offline-core'
+                  : mergedLinks.length > 0
+                    ? 'cloud-research'
+                    : 'cloud-gemini');
+              const msgRuntimeMode: RuntimeMode =
+                msgSource === 'cloud-research' || mergedLinks.length > 0
+                  ? 'WEB_GROUNDED'
+                  : msgSource === 'offline-core'
+                    ? 'OFFLINE_CORE'
+                    : msgSource === 'ollama-local'
+                      ? 'OLLAMA_LOCAL'
+                      : msgSource === 'webgpu-local'
+                        ? 'LITERT_LOCAL'
+                        : 'CLOUD_API';
 
               setMessages((prev) => [
                 ...prev,
@@ -1350,19 +1656,15 @@ export default function App() {
                   text: finalReply,
                   timestamp: new Date().toISOString(),
                   intent: detectedIntent,
-                  source:
-                    data.source ||
-                    (selectedModel.id === 'offline-core' ? 'offline-core' : 'cloud-gemini'),
+                  source: msgSource,
+                  runtimeMode: msgRuntimeMode,
                   modelLabel: confirmedLabel,
                   provenance: data.provenance,
                   coachingTip: data.coachingTip,
                   showBreathingTool: data.showBreathingTool,
                   agentTrace,
                   metrics,
-                  groundingLinks:
-                    data.groundingLinks && data.groundingLinks.length > 0
-                      ? data.groundingLinks
-                      : groundingLinks,
+                  groundingLinks: mergedLinks,
                 },
               ]);
               setLiveAnnouncement(`Response complete in ${metrics.elapsedMs}ms.`);
@@ -1387,7 +1689,7 @@ export default function App() {
           const strictText = buildStrictMismatchGuidance({
             modelId: selectedModel.id,
             modelLabel: selectedModel.name,
-            addr,
+            addr: addr || 'there',
           });
           const provenance = createVerifiedProvenance({
             requestedModelId: selectedModel.id,
@@ -1407,6 +1709,7 @@ export default function App() {
               timestamp: new Date().toISOString(),
               intent: detectedIntent,
               source: 'offline-core',
+              runtimeMode: 'OFFLINE_CORE',
               modelLabel: selectedModel.name,
               provenance,
               agentTrace,
@@ -1444,7 +1747,8 @@ export default function App() {
             text: offlineReply.text,
             timestamp: new Date().toISOString(),
             intent: offlineReply.intent,
-            source: 'offline-core',
+            source: groundingLinks.length > 0 ? 'cloud-research' : 'offline-core',
+            runtimeMode: groundingLinks.length > 0 ? 'WEB_GROUNDED' : 'OFFLINE_CORE',
             modelLabel: selectedModel.name,
             provenance,
             coachingTip: offlineReply.coachingTip,
@@ -1463,7 +1767,7 @@ export default function App() {
         const msg =
           err instanceof Error
             ? err.message
-            : `Unable to reach ${selectedModel.name}, ${addr}.`;
+            : `Unable to reach ${selectedModel.name}${addrSuffix}.`;
         setErrorBanner(msg);
         setMessages((prev) => [
           ...prev,
@@ -1473,6 +1777,7 @@ export default function App() {
             text: msg,
             timestamp: new Date().toISOString(),
             source: 'offline-core',
+            runtimeMode: 'OFFLINE_CORE',
             isError: true,
             retryPrompt: trimmed,
           },
@@ -1487,6 +1792,7 @@ export default function App() {
     },
     [
       addr,
+      addrSuffix,
       alarms,
       applyDirectMemoryMutation,
       batteryCharging,
@@ -1523,7 +1829,6 @@ export default function App() {
   }, []);
 
   const handleBuildRoutineStudyPlan = useCallback(() => {
-    setMobileDrawerOpen(false);
     const routineList = routine
       .filter((r) => !r.completed)
       .map((r) => `${r.timeLabel}: ${r.title}`)
@@ -1579,8 +1884,13 @@ export default function App() {
     setMemoryFacts(INITIAL_MEMORY_FACTS);
     setPermissions(DEFAULT_PERMISSION_RULES);
     setDeviceControls(DEFAULT_DEVICE_CONTROLS);
+    setWebSearchEnabled(false);
+    setSfxEnabled(true);
     setInputText('');
     setMessages([createWelcomeMessage(DEFAULT_USER_IDENTITY.addressAs, selectedModel)]);
+    setOverflowMenuOpen(false);
+    setConfirmWipeInMenu(false);
+    setActiveView('chat');
     setLiveAnnouncement('All local data cleared and reset to defaults.');
   }, [selectedModel]);
 
@@ -1600,7 +1910,7 @@ export default function App() {
     const micPolicy = evaluatePermission(permissionMap, 'microphone');
     if (micPolicy === 'deny') {
       setErrorBanner(
-        `Microphone access is set to Deny in your Permission Vault, ${addr}. Enable it there anytime.`
+        `Microphone access is set to Deny in your Permission Vault${addrSuffix}. Enable it there anytime.`
       );
       return;
     }
@@ -1622,7 +1932,7 @@ export default function App() {
         setInterimVoice('');
         setErrorBanner(
           reason === 'not-allowed'
-            ? `Browser microphone permission was declined, ${addr}.`
+            ? `Browser microphone permission was declined${addrSuffix}.`
             : `Voice capture unavailable (${reason}). Text input remains ready.`
         );
       },
@@ -1636,8 +1946,8 @@ export default function App() {
     if (!recognizer.supported) {
       setErrorBanner(
         !isOnline
-          ? `Install Whisper Tiny.en in the Models tab for offline voice capture, ${addr}.`
-          : `Speech recognition is not supported in this browser, ${addr}. Text input remains fully active.`
+          ? `Install Whisper Tiny.en in the Models tab for offline voice capture${addrSuffix}.`
+          : `Speech recognition is not supported in this browser${addrSuffix}. Text input remains fully active.`
       );
       return;
     }
@@ -1650,7 +1960,7 @@ export default function App() {
     } catch {
       setIsListening(false);
     }
-  }, [addr, isListening, isOnline, isSpeaking, permissionMap, sendCommand, updatePermissionPolicy]);
+  }, [addrSuffix, isListening, isOnline, isSpeaking, permissionMap, sendCommand, updatePermissionPolicy]);
 
   const handleSubmitForm = (e: FormEvent) => {
     e.preventDefault();
@@ -1688,8 +1998,7 @@ export default function App() {
     shamiaAudio.setVolume(val);
   };
 
-  // Single shared panelProps object for desktop and mobile drawers
-  const buildPanelProps = (closeOnAction: boolean) => ({
+  const panelProps = {
     tasks,
     notes,
     alarms,
@@ -1706,6 +2015,7 @@ export default function App() {
     ensembleEnabled,
     ensembleModelIds,
     verifiedModelStatus,
+    serverProviders,
     localOllamaTags,
     voicePersona,
     onChangeVoicePersona: setVoicePersona,
@@ -1740,7 +2050,6 @@ export default function App() {
       setting: 'wifi' | 'bluetooth' | 'dnd' | 'flashlight',
       nextVal: boolean
     ) => {
-      if (closeOnAction) setMobileDrawerOpen(false);
       const map = {
         wifi: { type: 'toggle_wifi' as const, label: 'Wi-Fi' },
         bluetooth: { type: 'toggle_bluetooth' as const, label: 'Bluetooth' },
@@ -1748,6 +2057,7 @@ export default function App() {
         flashlight: { type: 'toggle_flashlight' as const, label: 'Flashlight' },
       };
       const target = map[setting];
+      setActiveView('chat');
       stageOrExecuteAction({
         type: target.type,
         capability: 'device_control',
@@ -1757,7 +2067,7 @@ export default function App() {
       });
     },
     onRequestBrightness: (level: number) => {
-      if (closeOnAction) setMobileDrawerOpen(false);
+      setActiveView('chat');
       stageOrExecuteAction({
         type: 'set_brightness',
         capability: 'device_control',
@@ -1767,8 +2077,8 @@ export default function App() {
       });
     },
     onRequestDial: (target: string) => {
-      if (closeOnAction) setMobileDrawerOpen(false);
       const clean = validatePhoneNumber(target);
+      setActiveView('chat');
       stageOrExecuteAction({
         type: 'dial_contact',
         capability: 'dial_contact',
@@ -1780,9 +2090,9 @@ export default function App() {
       });
     },
     onRequestOpenApp: (appName: string) => {
-      if (closeOnAction) setMobileDrawerOpen(false);
       const resolved = resolveSupportedApp(appName);
       if (!resolved) return;
+      setActiveView('chat');
       stageOrExecuteAction({
         type: 'open_app',
         capability: 'open_app',
@@ -1793,7 +2103,7 @@ export default function App() {
     },
     onSelectModel: (spec: OpenSourceModelSpec) => {
       handleSelectModel(spec);
-      if (closeOnAction) setMobileDrawerOpen(false);
+      setActiveView('chat');
     },
     onChangeOllamaUrl: setOllamaUrl,
     onUpdateLocalOllamaTags: setLocalOllamaTags,
@@ -1802,31 +2112,40 @@ export default function App() {
     onToggleEnsemble: setEnsembleEnabled,
     onToggleEnsembleModel: handleToggleEnsembleModel,
     onFallbackNotice: handleFallbackNotice,
-    activeTab: rightTab,
-    onTabChange: setRightTab,
-  });
+    activeTab: viewToPanelTab(activeView),
+    hideTabBar: true,
+  };
+
+  const navItems: Array<{
+    id: AppView;
+    label: string;
+    mobileLabel: string;
+    icon: typeof MessageSquare;
+    badge?: number;
+  }> = [
+    { id: 'chat', label: 'Chat', mobileLabel: 'Chat', icon: MessageSquare },
+    { id: 'tasks', label: 'Tasks', mobileLabel: 'Tasks', icon: CheckSquare, badge: pendingTaskCount },
+    { id: 'models', label: 'Models', mobileLabel: 'Models', icon: Cpu },
+    { id: 'vault', label: 'Vault', mobileLabel: 'Vault', icon: ShieldCheck },
+  ];
+
+  const runtimeStripText =
+    activeRuntimeMode === 'OFFLINE_CORE'
+      ? selectedModel.id === 'offline-core' || selectedModel.runtime === 'built-in'
+        ? 'Offline Core · Non-LLM'
+        : 'Offline Core · No API Key'
+      : activeRuntimeBadge.label;
 
   return (
     <div
       className={`relative min-h-screen h-screen flex flex-col bg-bg text-on-surface overflow-hidden transition-[filter] duration-300 ${
         isPageHidden ? 'app-hidden' : ''
       }`}
-      style={{ filter: `brightness(${deviceControls.brightness}%)` }}
+      style={{ filter: `brightness(${Math.max(25, Math.min(100, deviceControls.brightness))}%)` }}
     >
-      {/* Screen-reader live region for streaming/stop/fallback announcements */}
+      {/* Screen-reader live region */}
       <div role="status" aria-live="polite" className="sr-only">
         {liveAnnouncement}
-      </div>
-
-      {/* Subtle Ambient Backdrop */}
-      <div aria-hidden="true" className="fixed inset-0 pointer-events-none z-0">
-        <img
-          src="/src/assets/images/obsidian_cockpit_backdrop_1794989912303.jpg"
-          alt=""
-          referrerPolicy="no-referrer"
-          className="w-full h-full object-cover opacity-40"
-        />
-        <div className="absolute inset-0 bg-gradient-to-b from-bg/90 via-bg/75 to-bg/95" />
       </div>
 
       {/* Flashlight Simulation Overlay */}
@@ -1837,34 +2156,30 @@ export default function App() {
         />
       )}
 
-      {/* Header */}
-      <header className="relative z-10 shrink-0 h-14 px-4 sm:px-6 border-b border-outline bg-surface/90 backdrop-blur-xl flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className="font-display text-lg font-semibold tracking-wider text-on-surface whitespace-nowrap shrink-0">
-            {SYSTEM_NAME}
-          </span>
-          <span className="hidden sm:inline-block h-4 w-px bg-outline-strong" aria-hidden="true" />
+      {/* Clean Top Bar */}
+      <header className="relative z-20 shrink-0 h-16 px-4 sm:px-6 border-b border-outline bg-surface flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
-            onClick={() => setRightTab('models')}
-            title="Switch model or runtime"
-            className="hidden sm:inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1 rounded-lg bg-surface-elevated border border-outline hover:border-primary/50 text-xs text-on-surface-secondary hover:text-on-surface transition-colors truncate"
+            onClick={() => setActiveView('chat')}
+            className="font-display text-base sm:text-lg font-semibold tracking-wider text-on-surface whitespace-nowrap shrink-0 focus:outline-none focus-visible:text-primary"
           >
-            <Cpu className="w-3.5 h-3.5 text-primary shrink-0" aria-hidden="true" />
-            <span className="truncate">
-              {ensembleEnabled ? `Ensemble (${ensembleModelIds.length})` : selectedModel.name}
-            </span>
+            {SYSTEM_NAME}
           </button>
 
+          {/* SINGLE model/runtime selector pill with real-time health-check dot */}
           <button
             type="button"
-            onClick={handleNewChat}
-            title={`Start a new chat with ${selectedModel.name}`}
-            aria-label="Start new chat"
-            className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1 rounded-lg bg-surface-elevated border border-outline hover:border-primary/50 text-xs font-medium text-primary-hover hover:text-on-surface transition-colors shrink-0"
+            onClick={() => setActiveView('models')}
+            title={modelHealthStatus.label}
+            aria-label={`Active model: ${modelPillLabel}. Status: ${modelHealthStatus.label}. Open model switcher`}
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-full bg-surface-elevated border border-outline hover:border-primary/60 text-xs font-medium text-on-surface-secondary hover:text-on-surface transition-colors whitespace-nowrap shrink-0"
           >
-            <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>New Chat</span>
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${modelHealthStatus.dotClass}`}
+              aria-hidden="true"
+            />
+            <span>{modelPillLabel}</span>
           </button>
         </div>
 
@@ -1874,7 +2189,7 @@ export default function App() {
               type="button"
               onClick={handleStopResponse}
               aria-label="Stop current response immediately"
-              className="min-h-[40px] px-3 rounded-xl bg-error-container border border-error/50 text-xs font-semibold text-error hover:opacity-90 active:scale-95 transition-all inline-flex items-center gap-1.5 whitespace-nowrap"
+              className="min-h-[40px] px-3 rounded-xl bg-error text-on-primary text-xs font-semibold hover:opacity-90 active:scale-95 transition-all inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
               <span>Stop</span>
@@ -1883,12 +2198,13 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setProfileModalOpen(true)}
-            aria-label="Edit user name and preferred address"
-            className="min-h-[40px] px-3 rounded-xl bg-surface-elevated border border-outline text-xs font-medium text-on-surface hover:border-primary/50 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+            onClick={handleNewChat}
+            title="Start a new chat"
+            aria-label="New chat"
+            className="min-h-[40px] px-3 rounded-xl bg-surface-elevated border border-outline hover:border-primary/50 text-xs font-medium text-on-surface-secondary hover:text-on-surface transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
           >
-            <User className="w-4 h-4 text-primary" aria-hidden="true" />
-            <span className="max-w-[130px] truncate">{identity.fullName}</span>
+            <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span className="hidden sm:inline">New Chat</span>
           </button>
 
           <button
@@ -1897,299 +2213,613 @@ export default function App() {
               if (voiceOutputEnabled) stopSpeakingShamia();
               setVoiceOutputEnabled((v) => !v);
             }}
-            aria-label={voiceOutputEnabled ? 'Mute spoken voice' : 'Enable spoken voice'}
-            className="min-h-[40px] min-w-[40px] px-2.5 rounded-xl bg-surface-elevated border border-outline text-on-surface-muted hover:text-on-surface hover:border-primary/40 transition-colors flex items-center justify-center gap-1.5 text-xs"
+            aria-label={voiceOutputEnabled ? 'Mute spoken voice' : 'Unmute spoken voice'}
+            title={voiceOutputEnabled ? 'Mute spoken voice' : 'Enable spoken voice'}
+            className={`min-h-[40px] min-w-[40px] rounded-xl border transition-colors flex items-center justify-center ${
+              voiceOutputEnabled
+                ? 'bg-surface-elevated border-outline text-primary hover:border-primary/50'
+                : 'bg-surface-elevated border-outline text-on-surface-muted hover:text-on-surface'
+            }`}
           >
             {voiceOutputEnabled ? (
-              <Volume2 className="w-4 h-4 text-primary" aria-hidden="true" />
+              <Volume2 className="w-4 h-4" aria-hidden="true" />
             ) : (
               <VolumeX className="w-4 h-4" aria-hidden="true" />
             )}
-            <span className="hidden sm:inline whitespace-nowrap">
-              {voiceOutputEnabled ? 'Voice' : 'Muted'}
-            </span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setMobileDrawerOpen(true)}
-            aria-label="Open Tasks, Phone Controls, Models, and Vault"
-            className="lg:hidden min-h-[40px] min-w-[40px] rounded-xl bg-surface-elevated border border-outline text-on-surface-secondary hover:text-on-surface flex items-center justify-center"
-          >
-            <PanelRight className="w-4 h-4" aria-hidden="true" />
-          </button>
+          {/* Overflow Menu */}
+          <div className="relative" ref={overflowRef}>
+            <button
+              type="button"
+              onClick={() => {
+                setOverflowMenuOpen((o) => !o);
+                setConfirmWipeInMenu(false);
+              }}
+              aria-expanded={overflowMenuOpen}
+              aria-haspopup="menu"
+              aria-label="More options"
+              className="min-h-[40px] min-w-[40px] rounded-xl bg-surface-elevated border border-outline text-on-surface-secondary hover:text-on-surface hover:border-primary/50 transition-colors flex items-center justify-center"
+            >
+              <MoreVertical className="w-4 h-4" aria-hidden="true" />
+            </button>
+
+            {overflowMenuOpen && (
+              <div
+                role="menu"
+                aria-label="Workspace actions"
+                className="absolute right-0 mt-2 w-64 rounded-2xl bg-surface-elevated border border-outline-strong shadow-2xl p-1.5 z-50 flex flex-col gap-0.5"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setActiveView('settings');
+                    setOverflowMenuOpen(false);
+                  }}
+                  className="min-h-[44px] px-3 rounded-xl text-left text-xs font-medium text-on-surface hover:bg-surface-variant flex items-center gap-2.5"
+                >
+                  <Settings className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+                  <span>Settings &amp; About</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setProfileModalOpen(true);
+                    setOverflowMenuOpen(false);
+                  }}
+                  className="min-h-[44px] px-3 rounded-xl text-left text-xs font-medium text-on-surface hover:bg-surface-variant flex items-center gap-2.5"
+                >
+                  <User className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+                  <span>Local Profile</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setActiveView('tasks');
+                    setOverflowMenuOpen(false);
+                  }}
+                  className="min-h-[44px] px-3 rounded-xl text-left text-xs font-medium text-on-surface hover:bg-surface-variant flex items-center gap-2.5"
+                >
+                  <CheckSquare className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+                  <span>Memory &amp; Tasks</span>
+                </button>
+
+                <div className="my-1 border-t border-outline" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => setVoicePersona((p) => (p === 'female' ? 'male' : 'female'))}
+                  className="min-h-[44px] px-3 rounded-xl text-left text-xs font-medium text-on-surface hover:bg-surface-variant flex items-center justify-between gap-2"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <Volume2 className="w-4 h-4 text-on-surface-muted shrink-0" aria-hidden="true" />
+                    <span>Voice Persona</span>
+                  </span>
+                  <span className="text-[11px] font-mono text-primary capitalize">
+                    {voicePersona}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => setSfxEnabled((v) => !v)}
+                  className="min-h-[44px] px-3 rounded-xl text-left text-xs font-medium text-on-surface hover:bg-surface-variant flex items-center justify-between gap-2"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <Waves className="w-4 h-4 text-on-surface-muted shrink-0" aria-hidden="true" />
+                    <span>Sound FX</span>
+                  </span>
+                  <span className="text-[11px] font-mono text-on-surface-muted">
+                    {sfxEnabled ? 'On' : 'Off'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => setWebSearchEnabled((v) => !v)}
+                  className="min-h-[44px] px-3 rounded-xl text-left text-xs font-medium text-on-surface hover:bg-surface-variant flex items-center justify-between gap-2"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <Globe className="w-4 h-4 text-warning shrink-0" aria-hidden="true" />
+                    <span>Web Grounding</span>
+                  </span>
+                  <span
+                    className={`text-[11px] font-mono ${
+                      webSearchEnabled ? 'text-warning' : 'text-on-surface-muted'
+                    }`}
+                  >
+                    {webSearchEnabled ? 'On' : 'Off'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => setEnsembleEnabled((v) => !v)}
+                  className="min-h-[44px] px-3 rounded-xl text-left text-xs font-medium text-on-surface hover:bg-surface-variant flex items-center justify-between gap-2"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <Layers className="w-4 h-4 text-on-surface-muted shrink-0" aria-hidden="true" />
+                    <span>Ensemble Mode</span>
+                  </span>
+                  <span className="text-[11px] font-mono text-on-surface-muted">
+                    {ensembleEnabled ? 'On' : 'Off'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setActiveView('settings');
+                    setOverflowMenuOpen(false);
+                  }}
+                  className="min-h-[44px] px-3 rounded-xl text-left text-xs font-medium text-on-surface hover:bg-surface-variant flex items-center gap-2.5"
+                >
+                  <ShieldCheck className="w-4 h-4 text-on-surface-muted shrink-0" aria-hidden="true" />
+                  <span>Security Model</span>
+                </button>
+
+                <div className="my-1 border-t border-outline" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    handleExportData();
+                    setOverflowMenuOpen(false);
+                  }}
+                  className="min-h-[44px] px-3 rounded-xl text-left text-xs font-medium text-on-surface hover:bg-surface-variant flex items-center gap-2.5"
+                >
+                  <Download className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+                  <span>Export JSON</span>
+                </button>
+
+                {!confirmWipeInMenu ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => setConfirmWipeInMenu(true)}
+                    className="min-h-[44px] px-3 rounded-xl text-left text-xs font-medium text-error hover:bg-error-container flex items-center gap-2.5"
+                  >
+                    <Trash2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Wipe Local Data</span>
+                  </button>
+                ) : (
+                  <div className="p-2 rounded-xl bg-error-container border border-error/40 flex flex-col gap-2">
+                    <span className="text-[11px] text-on-surface">Erase all saved local data?</span>
+                    <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmWipeInMenu(false)}
+                        className="min-h-[34px] px-2.5 rounded-lg bg-surface text-xs text-on-surface border border-outline"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleWipeAllData}
+                        className="min-h-[34px] px-2.5 rounded-lg bg-error text-on-primary text-xs font-semibold"
+                      >
+                        Wipe
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
-      {/* Main 3-Column Layout */}
-      <div className="relative z-10 flex-1 min-h-0 max-w-[1440px] w-full mx-auto grid grid-cols-1 lg:grid-cols-[290px_minmax(0,1fr)_360px] gap-0 lg:gap-5 lg:px-5 lg:py-4">
-        {/* Left Rail */}
-        <aside className="hidden lg:flex flex-col gap-4 min-h-0 overflow-y-auto hud-scroll pr-1">
-          <div className="rounded-2xl bg-surface/90 backdrop-blur-xl border border-outline p-5 flex flex-col items-center">
-            <QuantumCore state={coreState} onToggleListen={handleToggleListen} />
+      {/* Main Adaptive Shell */}
+      <div className="relative z-10 flex-1 min-h-0 flex overflow-hidden">
+        {/* Persistent Left NavigationRail (Tablet / Desktop) */}
+        <nav
+          aria-label="Primary navigation"
+          className="hidden md:flex flex-col justify-between shrink-0 w-[72px] lg:w-[200px] border-r border-outline bg-surface p-2 lg:p-3"
+        >
+          <div className="flex flex-col gap-1">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeView === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => setActiveView(item.id)}
+                  className={`min-h-[48px] px-2.5 lg:px-3.5 rounded-xl flex items-center justify-center lg:justify-between gap-2.5 transition-colors border ${
+                    active
+                      ? 'bg-primary-container border-primary/40 text-primary'
+                      : 'border-transparent text-on-surface-muted hover:text-on-surface hover:bg-surface-elevated'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-3 min-w-0">
+                    <Icon className="w-5 h-5 shrink-0" aria-hidden="true" />
+                    <span className="hidden lg:inline text-sm font-medium truncate">
+                      {item.label}
+                    </span>
+                  </span>
+                  {item.badge && item.badge > 0 ? (
+                    <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-surface-variant border border-outline-strong text-[11px] font-semibold font-mono-tabular text-primary">
+                      {item.badge}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
           </div>
 
-          {musicActive && (
-            <MediaBar
-              track={activeTrack}
-              isPlaying={musicPlaying}
-              volume={musicVolume}
-              onTogglePlay={handleToggleMusic}
-              onNextTrack={handleNextTrack}
-              onStop={handleStopMusic}
-              onVolumeChange={handleVolumeChange}
-            />
-          )}
+          <button
+            type="button"
+            aria-current={activeView === 'settings' ? 'page' : undefined}
+            onClick={() => setActiveView('settings')}
+            className={`min-h-[48px] px-2.5 lg:px-3.5 rounded-xl flex items-center justify-center lg:justify-start gap-3 transition-colors border ${
+              activeView === 'settings'
+                ? 'bg-primary-container border-primary/40 text-primary'
+                : 'border-transparent text-on-surface-muted hover:text-on-surface hover:bg-surface-elevated'
+            }`}
+          >
+            <Settings className="w-5 h-5 shrink-0" aria-hidden="true" />
+            <span className="hidden lg:inline text-sm font-medium">Settings</span>
+          </button>
+        </nav>
 
-          <section aria-label="Quick suggestions" className="flex flex-col gap-2">
-            <h2 className="text-xs font-semibold tracking-wide text-on-surface-muted">
-              Quick Prompts
-            </h2>
-            <div className="grid grid-cols-2 gap-2">
-              {QUICK_SUGGESTIONS.map((chip) => (
-                <button
-                  key={chip.label}
-                  type="button"
-                  onClick={() => void sendCommand(chip.prompt, { forceWebSearch: chip.search })}
-                  className="min-h-[44px] px-3 py-2 rounded-xl bg-surface border border-outline hover:border-primary/50 hover:text-on-surface text-xs font-medium text-on-surface-secondary text-left transition-colors truncate"
+        {/* Active Workspace Content */}
+        <main className="flex-1 min-h-0 flex flex-col bg-bg overflow-hidden">
+          {activeView === 'chat' ? (
+            <div className="flex-1 min-h-0 flex flex-col">
+              {/* Compact Instrument HUD Strip — NO duplicate model selector pill */}
+              <div className="shrink-0 w-full max-w-[800px] mx-auto px-4 sm:px-6 pt-3 pb-2 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <QuantumCore state={coreState} onToggleListen={handleToggleListen} compact />
+                  <span className="text-xs font-medium text-on-surface-secondary truncate">
+                    {coreState === 'awaiting-permission'
+                      ? 'Approval needed'
+                      : coreState === 'listening'
+                        ? 'Listening…'
+                        : coreState === 'thinking'
+                          ? 'Generating…'
+                          : coreState === 'speaking'
+                            ? 'Speaking…'
+                            : 'Tap to speak'}
+                  </span>
+                </div>
+
+                <span
+                  className={`inline-flex items-center gap-1.5 min-h-[28px] px-2.5 rounded-full border text-[11px] font-medium whitespace-nowrap ${activeRuntimeBadge.badgeClass}`}
                 >
-                  {chip.label}
-                </button>
-              ))}
-            </div>
-          </section>
-        </aside>
-
-        {/* Center Conversation Stream */}
-        <main className="flex flex-col min-h-0 bg-surface/85 backdrop-blur-xl lg:rounded-2xl lg:border lg:border-outline overflow-hidden">
-          {/* Mobile Compact Status Strip */}
-          <div className="lg:hidden shrink-0 px-4 pt-3 pb-2 border-b border-outline flex flex-col gap-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <QuantumCore state={coreState} onToggleListen={handleToggleListen} compact />
-                <span className="text-xs font-medium text-on-surface-secondary truncate">
-                  {coreState === 'awaiting-permission'
-                    ? 'Authorization needed'
-                    : coreState === 'listening'
-                      ? 'Listening...'
-                      : coreState === 'thinking'
-                        ? 'Thinking...'
-                        : 'Tap dial to speak'}
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${activeRuntimeBadge.dotClass}`}
+                    aria-hidden="true"
+                  />
+                  <span>{runtimeStripText}</span>
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setRightTab('models');
-                  setMobileDrawerOpen(true);
-                }}
-                className="min-h-[38px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface-elevated border border-outline text-xs text-on-surface-secondary max-w-[165px]"
+
+              {/* Scrollable Chat Reading Column with scroll-padding so first metadata bar never clips */}
+              <div
+                data-testid="hud-log"
+                className="flex-1 min-h-0 overflow-y-auto hud-scroll scroll-pt-5 scroll-pb-5 px-4 sm:px-6 py-4"
               >
-                <Cpu className="w-3.5 h-3.5 text-primary shrink-0" aria-hidden="true" />
-                <span className="truncate">
-                  {ensembleEnabled ? `Ensemble (${ensembleModelIds.length})` : selectedModel.name}
-                </span>
-              </button>
-            </div>
+                <div className="max-w-[800px] w-full mx-auto flex flex-col">
+                  {!hasUserMessages ? (
+                    <div className="py-8 sm:py-12 flex flex-col items-center gap-8">
+                      <div className="text-center flex flex-col items-center gap-2 max-w-md">
+                        <h1 className="font-display text-2xl sm:text-3xl font-semibold text-on-surface tracking-tight">
+                          {formatGreeting(addr)}
+                        </h1>
+                        <p className="text-sm text-on-surface-muted leading-relaxed">
+                          {selectedModel.id === 'offline-core'
+                            ? 'Running local rule engine (non-LLM) with zero network traffic. Switch models anytime from the top bar.'
+                            : `Ready with ${selectedModel.shortName || selectedModel.name}. Your chats and Vault rules stay in local storage.`}
+                        </p>
+                      </div>
 
-            {musicActive && (
-              <MediaBar
-                track={activeTrack}
-                isPlaying={musicPlaying}
-                volume={musicVolume}
-                onTogglePlay={handleToggleMusic}
-                onNextTrack={handleNextTrack}
-                onStop={handleStopMusic}
-                onVolumeChange={handleVolumeChange}
-              />
-            )}
+                      <div className="w-full grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                        {STARTER_CARDS.map((card) => (
+                          <button
+                            key={card.title}
+                            type="button"
+                            onClick={() => {
+                              if (card.search && !webSearchEnabled) {
+                                setWebSearchEnabled(true);
+                              }
+                              void sendCommand(card.prompt, { forceWebSearch: card.search });
+                            }}
+                            className="min-h-[84px] p-4 rounded-xl bg-surface-elevated border border-outline hover:border-primary/60 text-left flex flex-col justify-center gap-1 transition-colors"
+                          >
+                            <span className="text-sm font-semibold text-on-surface">
+                              {card.title}
+                            </span>
+                            <span className="text-xs text-on-surface-muted leading-snug">
+                              {card.subtitle}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    messages.map((msg) => (
+                      <HudMessageCard
+                        key={msg.id}
+                        message={msg}
+                        userLabel={addr || 'You'}
+                        onResolveAction={handleResolvePendingAction}
+                        onRetryPrompt={(prompt) => void sendCommand(prompt)}
+                        onOpenModels={() => setActiveView('models')}
+                        onSwitchOllama={() => {
+                          const ollamaCandidate =
+                            OPEN_SOURCE_MODEL_CATALOG.find(
+                              (m) => m.ollamaTag && localOllamaTags.some((t) => doesBackendModelMatch(m.ollamaTag!, t))
+                            ) || OPEN_SOURCE_MODEL_CATALOG.find((m) => m.runtime === 'ollama');
+                          if (ollamaCandidate) {
+                            handleSelectModel(ollamaCandidate);
+                          }
+                          setActiveView('models');
+                        }}
+                        onSpeakMessage={(text) =>
+                          speakShamia(text.replace(/^\[[^\]]+\]\s*/, ''), {
+                            enabled: true,
+                            persona: voicePersona,
+                            onStart: () => setIsSpeaking(true),
+                            onEnd: () => setIsSpeaking(false),
+                          })
+                        }
+                      />
+                    ))
+                  )}
 
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 hud-scroll">
-              {QUICK_SUGGESTIONS.map((chip) => (
-                <button
-                  key={chip.label}
-                  type="button"
-                  onClick={() => void sendCommand(chip.prompt, { forceWebSearch: chip.search })}
-                  className="min-h-[40px] px-3 py-1.5 rounded-xl bg-surface-elevated border border-outline text-xs font-medium text-on-surface-secondary hover:border-primary/50 whitespace-nowrap shrink-0"
-                >
-                  {chip.label}
-                </button>
-              ))}
-            </div>
-          </div>
+                  {isThinking && (
+                    <div className="my-2 px-4 py-3 rounded-2xl bg-surface-elevated border border-outline text-xs text-on-surface-secondary flex items-center justify-between gap-3">
+                      <span>Generating response…</span>
+                      <button
+                        type="button"
+                        onClick={handleStopResponse}
+                        className="min-h-[36px] px-3 rounded-lg bg-error text-on-primary font-semibold inline-flex items-center gap-1.5 shrink-0 hover:opacity-90"
+                      >
+                        <Square className="w-3 h-3 fill-current" aria-hidden="true" />
+                        <span>Stop</span>
+                      </button>
+                    </div>
+                  )}
 
-          {/* Scrollable Message Log */}
-          <div
-            data-testid="hud-log"
-            className="flex-1 min-h-0 overflow-y-auto hud-scroll px-4 sm:px-6 py-4"
-          >
-            {messages.map((msg) => (
-              <HudMessageCard
-                key={msg.id}
-                message={msg}
-                userLabel={addr}
-                onResolveAction={handleResolvePendingAction}
-                onRetryPrompt={(prompt) => void sendCommand(prompt)}
-                onSpeakMessage={(text) =>
-                  speakShamia(text.replace(/^\[[^\]]+\]\s*/, ''), {
-                    enabled: true,
-                    persona: voicePersona,
-                    onStart: () => setIsSpeaking(true),
-                    onEnd: () => setIsSpeaking(false),
-                  })
-                }
-              />
-            ))}
-
-            {isThinking && (
-              <div className="py-3 px-4 my-2 rounded-xl bg-surface-elevated border border-tertiary/40 text-xs text-on-surface flex items-center justify-between gap-3">
-                <span>
-                  {SYSTEM_NAME} is working with {selectedModel.name}, {addr}...
-                </span>
-                <button
-                  type="button"
-                  onClick={handleStopResponse}
-                  className="min-h-[36px] px-3 rounded-lg bg-error-container border border-error/50 text-error font-semibold hover:opacity-90 active:scale-95 transition-all inline-flex items-center gap-1.5 shrink-0"
-                >
-                  <Square className="w-3 h-3 fill-current" aria-hidden="true" />
-                  <span>Stop</span>
-                </button>
+                  <div ref={logEndRef} />
+                </div>
               </div>
-            )}
 
-            <div ref={logEndRef} />
-          </div>
+              {/* Media Bar, Error Banner, Voice Interim */}
+              <div className="shrink-0 w-full max-w-[800px] mx-auto px-4 sm:px-6 flex flex-col gap-2">
+                {musicActive && (
+                  <MediaBar
+                    track={activeTrack}
+                    isPlaying={musicPlaying}
+                    volume={musicVolume}
+                    onTogglePlay={handleToggleMusic}
+                    onNextTrack={handleNextTrack}
+                    onStop={handleStopMusic}
+                    onVolumeChange={handleVolumeChange}
+                  />
+                )}
 
-          {/* Error Banner */}
-          {errorBanner && (
-            <div
-              role="alert"
-              className="mx-4 sm:mx-6 mb-2 px-3.5 py-2.5 rounded-xl bg-error-container border border-error/40 text-xs text-on-surface flex items-center justify-between gap-2"
-            >
-              <span>{errorBanner}</span>
-              <button
-                type="button"
-                onClick={() => setErrorBanner(null)}
-                aria-label="Dismiss alert"
-                className="min-h-[36px] min-w-[36px] flex items-center justify-center text-error hover:opacity-80 shrink-0"
+                {fallbackBanner && (
+                  <div
+                    role="status"
+                    className="px-3.5 py-2 rounded-xl bg-warning-container border border-warning/40 text-xs text-warning flex items-center justify-between gap-2"
+                  >
+                    <span className="truncate">{fallbackBanner}</span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setActiveView('models')}
+                        className="min-h-[28px] px-2.5 rounded-lg bg-warning/15 hover:bg-warning/25 border border-warning/30 text-[11px] font-semibold text-warning transition-colors"
+                      >
+                        Models
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFallbackBanner(null)}
+                        aria-label="Dismiss fallback notice"
+                        className="min-h-[28px] min-w-[28px] flex items-center justify-center text-warning hover:opacity-80"
+                      >
+                        <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {errorBanner && (
+                  <div
+                    role="alert"
+                    className="px-3.5 py-2.5 rounded-xl bg-error-container border border-error/40 text-xs text-on-surface flex items-center justify-between gap-2"
+                  >
+                    <span>{errorBanner}</span>
+                    <button
+                      type="button"
+                      onClick={() => setErrorBanner(null)}
+                      aria-label="Dismiss alert"
+                      className="min-h-[36px] min-w-[36px] flex items-center justify-center text-error hover:opacity-80 shrink-0"
+                    >
+                      <X className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
+
+                {isListening && (
+                  <div className="px-3.5 py-2 rounded-xl bg-primary-container border border-primary/40 text-xs text-primary">
+                    {interimVoice ? `"${interimVoice}"` : 'Listening for your voice…'}
+                  </div>
+                )}
+              </div>
+
+              {/* Unified Input Bar — Single solid primary button */}
+              <form
+                onSubmit={handleSubmitForm}
+                className="shrink-0 w-full max-w-[800px] mx-auto px-4 sm:px-6 pt-2 pb-3 flex items-center gap-2"
               >
-                <X className="w-4 h-4" aria-hidden="true" />
-              </button>
+                <button
+                  type="button"
+                  onClick={handleToggleListen}
+                  aria-label={isListening ? 'Stop voice capture' : 'Start voice capture'}
+                  className={`min-h-[48px] min-w-[48px] rounded-xl border flex items-center justify-center transition-colors shrink-0 ${
+                    isListening
+                      ? 'bg-primary-container border-primary text-primary'
+                      : 'bg-surface-elevated border-outline text-on-surface-secondary hover:text-on-surface hover:border-outline-strong'
+                  }`}
+                >
+                  {isListening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+                </button>
+
+                <label className="sr-only" htmlFor="shamia-command-input">
+                  Message {SYSTEM_NAME}
+                </label>
+                <input
+                  id="shamia-command-input"
+                  type="text"
+                  value={inputText}
+                  onChange={(e) => setInputText(e.target.value)}
+                  placeholder="Message S.H.A.M.I.A."
+                  className="flex-1 min-w-0 min-h-[48px] px-4 rounded-xl bg-surface-elevated border border-outline text-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary"
+                />
+
+                <button
+                  type="button"
+                  onClick={() => setWebSearchEnabled((v) => !v)}
+                  aria-pressed={webSearchEnabled}
+                  aria-label={
+                    webSearchEnabled ? 'Disable web search' : 'Enable web search'
+                  }
+                  title={webSearchEnabled ? 'Web search is ON' : 'Web search is OFF'}
+                  className={`relative min-h-[48px] min-w-[48px] rounded-xl border flex items-center justify-center transition-colors shrink-0 ${
+                    webSearchEnabled
+                      ? 'bg-surface-elevated border-warning/60 text-warning'
+                      : 'bg-surface-elevated border-outline text-on-surface-muted hover:text-on-surface hover:border-outline-strong'
+                  }`}
+                >
+                  <Globe className="w-5 h-5" aria-hidden="true" />
+                  {webSearchEnabled && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-2 right-2 w-2 h-2 rounded-full bg-warning"
+                    />
+                  )}
+                </button>
+
+                {isThinking ? (
+                  <button
+                    type="button"
+                    onClick={handleStopResponse}
+                    aria-label="Stop response"
+                    className="min-h-[48px] min-w-[48px] px-4 rounded-xl bg-error text-on-primary font-semibold text-sm hover:opacity-90 active:scale-95 transition-all flex items-center justify-center gap-1.5 shrink-0"
+                  >
+                    <Square className="w-4 h-4 fill-current" aria-hidden="true" />
+                    <span className="hidden sm:inline">Stop</span>
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    disabled={!inputText.trim()}
+                    aria-label="Send message"
+                    className="min-h-[48px] min-w-[48px] px-4 rounded-xl bg-primary text-on-primary font-semibold text-sm hover:bg-primary-hover disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-1.5 shrink-0"
+                  >
+                    <Send className="w-4 h-4" aria-hidden="true" />
+                    <span className="hidden sm:inline">Send</span>
+                  </button>
+                )}
+              </form>
+            </div>
+          ) : activeView === 'settings' ? (
+            <div className="flex-1 min-h-0 overflow-y-auto hud-scroll px-4 sm:px-6 py-5">
+              <div className="max-w-[800px] w-full mx-auto">
+                <SettingsView
+                  identity={identity}
+                  voicePersona={voicePersona}
+                  voiceOutputEnabled={voiceOutputEnabled}
+                  sfxEnabled={sfxEnabled}
+                  webSearchEnabled={webSearchEnabled}
+                  strictModelMatch={strictModelMatch}
+                  ensembleEnabled={ensembleEnabled}
+                  ensembleCount={ensembleModelIds.length}
+                  onOpenProfile={() => setProfileModalOpen(true)}
+                  onChangeVoicePersona={setVoicePersona}
+                  onToggleVoiceOutput={(enabled) => {
+                    if (!enabled) stopSpeakingShamia();
+                    setVoiceOutputEnabled(enabled);
+                  }}
+                  onToggleSfx={setSfxEnabled}
+                  onToggleWebSearch={setWebSearchEnabled}
+                  onToggleStrictModelMatch={setStrictModelMatch}
+                  onToggleEnsemble={setEnsembleEnabled}
+                  onExportData={handleExportData}
+                  onWipeAllData={handleWipeAllData}
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="flex-1 min-h-0 overflow-hidden px-4 sm:px-6 py-4">
+              <div
+                className={`h-full w-full mx-auto flex flex-col min-h-0 ${
+                  activeView === 'models' ? 'max-w-[900px]' : 'max-w-[800px]'
+                }`}
+              >
+                <div className="pb-3 shrink-0">
+                  <h1 className="font-display text-xl font-semibold text-on-surface capitalize">
+                    {activeView === 'tasks'
+                      ? 'Tasks & Memory'
+                      : activeView === 'models'
+                        ? 'Models & Runtimes'
+                        : 'Permission Vault'}
+                  </h1>
+                </div>
+                <div className="flex-1 min-h-0">
+                  <MemoryAndPermissionsPanel {...panelProps} />
+                </div>
+              </div>
             </div>
           )}
-
-          {/* Live Voice Interim Preview */}
-          {isListening && (
-            <div className="mx-4 sm:mx-6 mb-2 px-3.5 py-2 rounded-xl bg-primary-container border border-primary/35 text-xs text-primary-hover">
-              {interimVoice ? `"${interimVoice}"` : `Listening for your voice, ${addr}...`}
-            </div>
-          )}
-
-          {/* Composer Bar (>=48px touch targets on mobile) */}
-          <form
-            onSubmit={handleSubmitForm}
-            className="shrink-0 p-3 sm:p-4 border-t border-outline bg-bg/95 flex items-center gap-2"
-          >
-            <button
-              type="button"
-              onClick={handleToggleListen}
-              aria-label={isListening ? 'Stop voice capture' : 'Start voice capture'}
-              className={`min-h-[48px] min-w-[48px] rounded-xl flex items-center justify-center transition-colors shrink-0 ${
-                isListening
-                  ? 'bg-primary text-on-primary'
-                  : 'bg-surface-elevated border border-outline text-primary hover:border-primary/50'
-              }`}
-            >
-              {isListening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setWebSearchEnabled((v) => !v)}
-              aria-pressed={webSearchEnabled}
-              aria-label={
-                webSearchEnabled ? 'Disable live web search' : 'Enable live web search'
-              }
-              title="Toggle Cited Web Search"
-              className={`min-h-[48px] min-w-[48px] rounded-xl flex items-center justify-center transition-colors shrink-0 border ${
-                webSearchEnabled
-                  ? 'bg-primary-container border-primary/40 text-primary'
-                  : 'bg-surface-elevated border-outline text-on-surface-muted hover:text-on-surface'
-              }`}
-            >
-              <Globe className="w-5 h-5" aria-hidden="true" />
-            </button>
-
-            <label className="sr-only" htmlFor="shamia-command-input">
-              Message {SYSTEM_NAME}
-            </label>
-            <input
-              id="shamia-command-input"
-              type="text"
-              value={inputText}
-              onChange={(e) => setInputText(e.target.value)}
-              placeholder={`Message ${selectedModel.name.split('·')[0].trim()}, ${addr}...`}
-              className="flex-1 min-w-0 min-h-[48px] px-4 py-2.5 rounded-xl bg-surface-elevated border border-outline text-base sm:text-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary"
-            />
-
-            {isThinking ? (
-              <button
-                type="button"
-                onClick={handleStopResponse}
-                aria-label="Stop response"
-                className="min-h-[48px] min-w-[48px] px-4 rounded-xl bg-error-container border border-error/50 text-error font-semibold text-sm hover:opacity-90 active:scale-95 transition-all flex items-center justify-center gap-1.5 shrink-0"
-              >
-                <Square className="w-4 h-4 fill-current" aria-hidden="true" />
-                <span className="hidden sm:inline">Stop</span>
-              </button>
-            ) : (
-              <button
-                type="submit"
-                disabled={!inputText.trim()}
-                aria-label="Send command"
-                className="min-h-[48px] min-w-[48px] px-4 rounded-xl bg-primary text-on-primary font-semibold text-sm hover:bg-primary-hover disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-1.5 shrink-0"
-              >
-                <Send className="w-4 h-4" aria-hidden="true" />
-                <span className="hidden sm:inline">Send</span>
-              </button>
-            )}
-          </form>
         </main>
-
-        {/* Right Rail */}
-        <aside className="hidden lg:flex flex-col min-h-0 rounded-2xl bg-surface/90 backdrop-blur-xl border border-outline p-4 overflow-hidden">
-          <MemoryAndPermissionsPanel {...buildPanelProps(false)} />
-        </aside>
       </div>
 
-      {/* Mobile Slide-Over Drawer */}
-      {mobileDrawerOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Tasks, Phone Controls, Open-Source Models, and Permission Vault"
-          className="fixed inset-0 z-50 lg:hidden bg-bg/80 backdrop-blur-sm flex justify-end"
-        >
-          <div className="w-full max-w-sm h-full bg-surface border-l border-outline-strong p-4 flex flex-col overflow-hidden">
-            <div className="flex items-center justify-between pb-3 mb-3 border-b border-outline shrink-0">
-              <span className="font-display text-base font-semibold text-on-surface">
-                Workspace &amp; Controls
-              </span>
+      {/* Compact Mobile Bottom NavigationBar (< 768px) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="md:hidden shrink-0 border-t border-outline bg-surface px-1 pb-[env(safe-area-inset-bottom)]"
+      >
+        <div className="grid grid-cols-4 h-16">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeView === item.id;
+            return (
               <button
+                key={item.id}
                 type="button"
-                onClick={() => setMobileDrawerOpen(false)}
-                aria-label="Close panel"
-                className="min-h-[44px] min-w-[44px] rounded-lg flex items-center justify-center text-on-surface-muted hover:text-on-surface"
+                aria-current={active ? 'page' : undefined}
+                onClick={() => setActiveView(item.id)}
+                className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                  active ? 'text-primary' : 'text-on-surface-muted'
+                }`}
               >
-                <X className="w-5 h-5" aria-hidden="true" />
+                <div className="relative flex items-center justify-center">
+                  <Icon className="w-5 h-5" aria-hidden="true" />
+                  {item.badge && item.badge > 0 ? (
+                    <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-primary-container border border-primary/40 text-primary text-[10px] font-semibold font-mono-tabular flex items-center justify-center">
+                      {item.badge}
+                    </span>
+                  ) : null}
+                </div>
+                <span className="text-[11px] font-medium">{item.mobileLabel}</span>
               </button>
-            </div>
-            <div className="flex-1 min-h-0">
-              <MemoryAndPermissionsPanel {...buildPanelProps(true)} />
-            </div>
-          </div>
+            );
+          })}
         </div>
-      )}
+      </nav>
 
       {/* Profile Modal */}
       {profileModalOpen && (
@@ -2197,7 +2827,10 @@ export default function App() {
           identity={identity}
           onSave={(next) => {
             setIdentity(next);
-            const confirmMsg = `Profile updated, ${next.addressAs}. Registered account name: ${next.fullName}.`;
+            const suffix = formatAddressSuffix(next.addressAs);
+            const confirmMsg = next.fullName.trim()
+              ? `Profile updated${suffix}. Saved name: ${next.fullName.trim()}.`
+              : `Profile updated${suffix}.`;
             setMessages((prev) => [
               ...prev,
               {
@@ -2206,7 +2839,8 @@ export default function App() {
                 text: confirmMsg,
                 timestamp: new Date().toISOString(),
                 source: 'offline-core',
-                modelLabel: selectedModel.name,
+                runtimeMode: 'OFFLINE_CORE',
+                modelLabel: 'Offline Core',
               },
             ]);
             speakReply(confirmMsg);

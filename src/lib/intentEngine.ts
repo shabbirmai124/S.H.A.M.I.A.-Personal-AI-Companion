@@ -219,7 +219,8 @@ export function parseAlarmRequest(
 export function matchLocalIntent(input: string, ctx: LocalIntentContext): LocalIntentMatch {
   const trimmed = input.trim();
   const lower = trimmed.toLowerCase();
-  const addr = ctx.addressAs.trim() || 'Sir';
+  const addr = ctx.addressAs.trim();
+  const addrSuffix = addr ? `, ${addr}` : '';
   const detectedIntent = detectConversationalIntent(trimmed);
 
   if (!trimmed) {
@@ -240,7 +241,7 @@ export function matchLocalIntent(input: string, ctx: LocalIntentContext): LocalI
     return {
       handled: true,
       intent: 'general',
-      replyText: `It is currently ${timeStr} on ${dateStr}, ${addr}.`,
+      replyText: `It is currently ${timeStr} on ${dateStr}${addrSuffix}.`,
     };
   }
 
@@ -251,13 +252,13 @@ export function matchLocalIntent(input: string, ctx: LocalIntentContext): LocalI
       return {
         handled: true,
         intent: 'general',
-        replyText: `Power reserves are at ${ctx.batteryLevel}% and currently ${status}, ${addr}.`,
+        replyText: `Power reserves are at ${ctx.batteryLevel}% and currently ${status}${addrSuffix}.`,
       };
     }
     return {
       handled: true,
       intent: 'general',
-      replyText: `Direct battery telemetry is restricted by this browser, ${addr}, though all core systems are running smoothly.`,
+      replyText: `Direct battery telemetry is restricted by this browser${addrSuffix}, though all core systems are running smoothly.`,
     };
   }
 
@@ -272,7 +273,7 @@ export function matchLocalIntent(input: string, ctx: LocalIntentContext): LocalI
     return {
       handled: true,
       intent: 'general',
-      replyText: `All subsystems are nominal, ${addr}: ${powerPart}, Wi-Fi ${
+      replyText: `All subsystems are nominal${addrSuffix}: ${powerPart}, Wi-Fi ${
         ctx.deviceControls.wifi ? 'on' : 'off'
       }, Bluetooth ${ctx.deviceControls.bluetooth ? 'on' : 'off'}, ${pendingTasks} pending ${
         pendingTasks === 1 ? 'priority' : 'priorities'
@@ -293,7 +294,7 @@ export function matchLocalIntent(input: string, ctx: LocalIntentContext): LocalI
     return {
       handled: true,
       intent: 'device-action',
-      replyText: `Wi-Fi ${nextState ? 'activation' : 'deactivation'} staged, ${addr}. Please authorize.`,
+      replyText: `Wi-Fi ${nextState ? 'activation' : 'deactivation'} staged${addrSuffix}. Please authorize.`,
       proposedAction: {
         type: 'toggle_wifi',
         capability: 'device_control',
@@ -316,7 +317,7 @@ export function matchLocalIntent(input: string, ctx: LocalIntentContext): LocalI
     return {
       handled: true,
       intent: 'device-action',
-      replyText: `Bluetooth ${nextState ? 'activation' : 'deactivation'} staged, ${addr}. Please authorize.`,
+      replyText: `Bluetooth ${nextState ? 'activation' : 'deactivation'} staged${addrSuffix}. Please authorize.`,
       proposedAction: {
         type: 'toggle_bluetooth',
         capability: 'device_control',
@@ -341,7 +342,7 @@ export function matchLocalIntent(input: string, ctx: LocalIntentContext): LocalI
     return {
       handled: true,
       intent: 'device-action',
-      replyText: `Do Not Disturb ${nextState ? 'activation' : 'deactivation'} staged, ${addr}. Please authorize.`,
+      replyText: `Do Not Disturb ${nextState ? 'activation' : 'deactivation'} staged${addrSuffix}. Please authorize.`,
       proposedAction: {
         type: 'toggle_dnd',
         capability: 'device_control',
@@ -366,7 +367,7 @@ export function matchLocalIntent(input: string, ctx: LocalIntentContext): LocalI
     return {
       handled: true,
       intent: 'device-action',
-      replyText: `Flashlight ${nextState ? 'beam' : 'shutdown'} staged, ${addr}. Please confirm.`,
+      replyText: `Flashlight ${nextState ? 'beam' : 'shutdown'} staged${addrSuffix}. Please confirm.`,
       proposedAction: {
         type: 'toggle_flashlight',
         capability: 'device_control',
@@ -383,7 +384,7 @@ export function matchLocalIntent(input: string, ctx: LocalIntentContext): LocalI
     return {
       handled: true,
       intent: 'device-action',
-      replyText: `Display brightness staged for ${level}%, ${addr}. Please authorize.`,
+      replyText: `Display brightness staged for ${level}%${addrSuffix}. Please authorize.`,
       proposedAction: {
         type: 'set_brightness',
         capability: 'device_control',
@@ -399,7 +400,7 @@ export function matchLocalIntent(input: string, ctx: LocalIntentContext): LocalI
     return {
       handled: true,
       intent: 'device-action',
-      replyText: `Completed items have been cleared from your priority ledger, ${addr}.`,
+      replyText: `Completed items have been cleared from your priority ledger${addrSuffix}.`,
       directMemoryMutation: { kind: 'clear_completed' },
     };
   }
@@ -414,7 +415,7 @@ export function matchLocalIntent(input: string, ctx: LocalIntentContext): LocalI
       return {
         handled: true,
         intent: 'device-action',
-        replyText: `Recorded to your priority ledger, ${addr}: "${title}".`,
+        replyText: `Recorded to your priority ledger${addrSuffix}: "${title}".`,
         directMemoryMutation: {
           kind: 'add_task',
           title,
@@ -432,7 +433,7 @@ export function matchLocalIntent(input: string, ctx: LocalIntentContext): LocalI
       return {
         handled: true,
         intent: 'device-action',
-        replyText: `Noted and archived locally, ${addr}.`,
+        replyText: `Noted and archived locally${addrSuffix}.`,
         directMemoryMutation: { kind: 'add_note', content },
       };
     }
@@ -447,7 +448,7 @@ export function matchLocalIntent(input: string, ctx: LocalIntentContext): LocalI
     return {
       handled: true,
       intent: 'device-action',
-      replyText: `I have prepared a call to ${displayTarget}, ${addr}. Please confirm permission to proceed.`,
+      replyText: `I have prepared a call to ${displayTarget}${addrSuffix}. Please confirm permission to proceed.`,
       proposedAction: {
         type: 'dial_contact',
         capability: 'dial_contact',
@@ -474,7 +475,7 @@ export function matchLocalIntent(input: string, ctx: LocalIntentContext): LocalI
       return {
         handled: true,
         intent: 'device-action',
-        replyText: `Standing by to open ${app.name}, ${addr}. Awaiting your authorization.`,
+        replyText: `Standing by to open ${app.name}${addrSuffix}. Awaiting your authorization.`,
         proposedAction: {
           type: 'open_app',
           capability: 'open_app',
@@ -498,7 +499,7 @@ export function matchLocalIntent(input: string, ctx: LocalIntentContext): LocalI
     return {
       handled: true,
       intent: 'device-action',
-      replyText: `Music queue primed for "${query}", ${addr}. Shall I begin playback?`,
+      replyText: `Music queue primed for "${query}"${addrSuffix}. Shall I begin playback?`,
       proposedAction: {
         type: 'play_music',
         capability: 'play_music',
@@ -517,7 +518,7 @@ export function matchLocalIntent(input: string, ctx: LocalIntentContext): LocalI
     return {
       handled: true,
       intent: 'device-action',
-      replyText: `Alarm staged for ${parsed.formattedTime}, ${addr}. Please authorize to arm it.`,
+      replyText: `Alarm staged for ${parsed.formattedTime}${addrSuffix}. Please authorize to arm it.`,
       proposedAction: {
         type: 'set_alarm',
         capability: 'set_alarm',

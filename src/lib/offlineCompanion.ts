@@ -76,7 +76,9 @@ export function generateOfflineCompanionReply(
   activeModelLabel = 'S.H.A.M.I.A. Offline Core',
   webSearchContext = ''
 ): OfflineCompanionReply {
-  const addr = addressAs.trim() || 'Sir';
+  const addr = addressAs.trim();
+  const addrSuffix = addr ? `, ${addr}` : '';
+  const ownerPhrase = fullName.trim() ? ` for ${fullName.trim()}` : '';
   const trimmed = input.trim();
   const lower = trimmed.toLowerCase();
   const intent = detectConversationalIntent(trimmed);
@@ -108,7 +110,7 @@ export function generateOfflineCompanionReply(
   ) {
     return {
       intent: 'general',
-      text: `**Offline Core** — deterministic local rule engine (**not a language model**), ${addr}. Selected profile is **${activeModelLabel}** (\`${activeModelId}\`), which is currently not running live neural weights on this response. For open-ended conversational AI, connect an API key, Local Ollama, or install ONNX weights in the **Models** tab.`,
+      text: `**Offline Core** — deterministic local rule engine (**not a language model**)${addrSuffix}. Selected profile is **${activeModelLabel}** (\`${activeModelId}\`), which is currently not running live neural weights on this response. For open-ended conversational AI, connect an API key, Local Ollama, or install ONNX weights in the **Models** tab.`,
     };
   }
 
@@ -116,7 +118,7 @@ export function generateOfflineCompanionReply(
   if (/\b(your name|who are you|what is shamia|meaning of shamia)\b/i.test(lower)) {
     return {
       intent: 'general',
-      text: `I am **S.H.A.M.I.A.**, a local-first personal agent built for ${fullName}, ${addr}. This response comes from **Offline Core** (deterministic local rules, not a language model), handling device controls, math, tasks, notes, memory, routine planning, and basic English tips locally.`,
+      text: `I am **S.H.A.M.I.A.**, a local-first personal agent built${ownerPhrase}${addrSuffix}. This response comes from **Offline Core** (deterministic local rules, not a language model), handling device controls, math, tasks, notes, memory, routine planning, and basic English tips locally.`,
     };
   }
 
@@ -126,7 +128,7 @@ export function generateOfflineCompanionReply(
     const searchBlock = extraSearch ? `\n\n**Web Search Notes:**\n${extraSearch}` : '';
     return {
       intent: 'general',
-      text: `Here is a reference comparison of 4nm and 6nm smartphone processors, ${addr} (Offline Core summary — not a language model):\n• **4nm Phones** (higher transistor density, stronger efficiency for 4B–8B quantized local models): Samsung Galaxy S24/S23 (Snapdragon 8 Gen 3 / Gen 2), Xiaomi 14, OnePlus 12, Google Pixel 8/9 (Tensor G3/G4), Poco X6 Pro (Dimensity 8300-Ultra).\n• **6nm Phones** (steady thermals for everyday tasks and 0.36B–2B quantized models): Samsung Galaxy A34 / Realme 11 Pro (Dimensity 1080/7050), Moto G84 / Poco X5 5G (Snapdragon 695), Redmi Note 13 5G (Dimensity 6080).${searchBlock}`,
+      text: `Here is a reference comparison of 4nm and 6nm smartphone processors${addrSuffix} (Offline Core summary — not a language model):\n• **4nm Phones** (higher transistor density, stronger efficiency for 4B–8B quantized local models): Samsung Galaxy S24/S23 (Snapdragon 8 Gen 3 / Gen 2), Xiaomi 14, OnePlus 12, Google Pixel 8/9 (Tensor G3/G4), Poco X6 Pro (Dimensity 8300-Ultra).\n• **6nm Phones** (steady thermals for everyday tasks and 0.36B–2B quantized models): Samsung Galaxy A34 / Realme 11 Pro (Dimensity 1080/7050), Moto G84 / Poco X5 5G (Snapdragon 695), Redmi Note 13 5G (Dimensity 6080).${searchBlock}`,
     };
   }
 
@@ -138,13 +140,13 @@ export function generateOfflineCompanionReply(
       return {
         intent: 'mental-support',
         showBreathingTool: true,
-        text: `Take a slow moment with me, ${addr}. You do not have to solve everything in the next five minutes — drop your shoulders, try one cycle of the 4-4-6 breathing timer below, and choose just one small next step afterward.`,
+        text: `Take a slow moment with me${addrSuffix}. You do not have to solve everything in the next five minutes — drop your shoulders, try one cycle of the 4-4-6 breathing timer below, and choose just one small next step afterward.`,
       };
     }
     return {
       intent: 'mental-support',
       showBreathingTool: true,
-      text: `I hear you, ${addr}. If you want to break down what is weighing on you into one manageable list, tell me the top item or use the breathing reset below.`,
+      text: `I hear you${addrSuffix}. If you want to break down what is weighing on you into one manageable list, tell me the top item or use the breathing reset below.`,
     };
   }
 
@@ -163,7 +165,7 @@ export function generateOfflineCompanionReply(
             naturalPhrase: rule.naturalPhrase,
             tip: rule.tip,
           },
-          text: `Good effort, ${addr} — your meaning is clear. A smoother way to phrase that is "${rule.naturalPhrase}". (${rule.tip}) How did the rest of your conversation go?`,
+          text: `Good effort${addrSuffix} — your meaning is clear. A smoother way to phrase that is "${rule.naturalPhrase}". (${rule.tip}) How did the rest of your conversation go?`,
         };
       }
     }
@@ -175,7 +177,7 @@ export function generateOfflineCompanionReply(
           naturalPhrase: 'Hit the ground running',
           tip: 'Means starting a new project or day with immediate energy and readiness.',
         },
-        text: `Here is a practical everyday phrase, ${addr}: "hit the ground running." Example: "After reviewing our project notes, we hit the ground running this morning." Try using it in a sentence of your own.`,
+        text: `Here is a practical everyday phrase${addrSuffix}: "hit the ground running." Example: "After reviewing our project notes, we hit the ground running this morning." Try using it in a sentence of your own.`,
       };
     }
 
@@ -186,7 +188,7 @@ export function generateOfflineCompanionReply(
           naturalPhrase: 'Structure answers with Context -> Action -> Result',
           tip: 'Keep sentences under 20 words and pause briefly between ideas for steady pacing.',
         },
-        text: `Practice prompt, ${addr}: "Tell me about a challenging technical problem you solved recently, and how you approached it." Answer in 3-4 sentences.`,
+        text: `Practice prompt${addrSuffix}: "Tell me about a challenging technical problem you solved recently, and how you approached it." Answer in 3-4 sentences.`,
       };
     }
 
@@ -197,7 +199,7 @@ export function generateOfflineCompanionReply(
       coachingTip: {
         tip: 'Tip: Connect ideas with "firstly", "in addition", or "as a result" for clearer flow.',
       },
-      text: `Ready to practice spoken English, ${addr}. ${prompt}`,
+      text: `Ready to practice spoken English${addrSuffix}. ${prompt}`,
     };
   }
 
@@ -212,7 +214,7 @@ export function generateOfflineCompanionReply(
   if (/\b(study\s+plan|study\s+schedule|routine|syllabus)\b/i.test(lower)) {
     return {
       intent: 'general',
-      text: `Suggested study block structure, ${addr}:\n1. **Deep-Work Sprint (45 mins)**: Work through your highest-priority syllabus topic with Do Not Disturb enabled.\n2. **Active Recall (10 mins)**: Close your notes and list the 3 key definitions or formulas from memory.\n3. **Spoken Review (5 mins)**: Explain the topic aloud to verify understanding and practice fluency.\n\n*(Offline Core planner — not a language model.)*`,
+      text: `Suggested study block structure${addrSuffix}:\n1. **Deep-Work Sprint (45 mins)**: Work through your highest-priority syllabus topic with Do Not Disturb enabled.\n2. **Active Recall (10 mins)**: Close your notes and list the 3 key definitions or formulas from memory.\n3. **Spoken Review (5 mins)**: Explain the topic aloud to verify understanding and practice fluency.\n\n*(Offline Core planner — not a language model.)*`,
     };
   }
 
@@ -221,7 +223,7 @@ export function generateOfflineCompanionReply(
   if (cleanedSearch && cleanedSearch.length > 25) {
     return {
       intent: 'general',
-      text: `Here are deduplicated web results for your query, ${addr} (Offline Core summary — not a language model):\n\n${cleanedSearch}`,
+      text: `Here are deduplicated web results for your query${addrSuffix} (Offline Core summary — not a language model):\n\n${cleanedSearch}`,
     };
   }
 
@@ -230,29 +232,29 @@ export function generateOfflineCompanionReply(
     return {
       intent: 'general',
       text: /how are you|how's it going|what's up/i.test(lower)
-        ? `Offline Core is ready, ${addr}. Ask me to calculate math, manage tasks/notes/memory, control device settings, or switch to a live LLM in the Models tab.`
-        : `Ready to help, ${addr}. What would you like to calculate, schedule, save to memory, or look up today?`,
+        ? `Offline Core is ready${addrSuffix}. Ask me to calculate math, manage tasks/notes/memory, control device settings, or switch to a live LLM in the Models tab.`
+        : `Ready to help${addrSuffix}. What would you like to calculate, schedule, save to memory, or look up today?`,
     };
   }
 
   if (/\b(thank you|thanks|appreciate it|good job|well done)\b/i.test(lower)) {
     return {
       intent: 'general',
-      text: `You are welcome, ${addr}. Let me know what you need next.`,
+      text: `You are welcome${addrSuffix}. Let me know what you need next.`,
     };
   }
 
   if (/\b(what can you do|help me|capabilities|features)\b/i.test(lower)) {
     return {
       intent: 'general',
-      text: `Here is what **Offline Core** (deterministic local rules, not a language model) can run immediately, ${addr}:\n• **Math**: Type any expression like \`calculate (24 * 15) / 3\`\n• **Device Controls**: Wi-Fi, Bluetooth, DND, flashlight, brightness, alarms, dialer, allowlisted apps (enforced by Permission Vault)\n• **Memory**: Save and recall tasks, notes, routine blocks, syllabus items, and long-term facts\n• **Web Search**: Optional cited search when network toggle is ON\n\nFor open-ended conversational AI, connect an API key, Local Ollama, or install ONNX weights in **Models**.`,
+      text: `Here is what **Offline Core** (deterministic local rules, not a language model) can run immediately${addrSuffix}:\n• **Math**: Type any expression like \`calculate (24 * 15) / 3\`\n• **Device Controls**: Wi-Fi, Bluetooth, DND, flashlight, brightness, alarms, dialer, allowlisted apps (enforced by Permission Vault)\n• **Memory**: Save and recall tasks, notes, routine blocks, syllabus items, and long-term facts\n• **Web Search**: Optional cited search when network toggle is ON\n\nFor open-ended conversational AI, connect an API key, Local Ollama, or install ONNX weights in **Models**.`,
     };
   }
 
   if (/\b(good night|bye|see you|take care|going to sleep)\b/i.test(lower)) {
     return {
       intent: 'general',
-      text: `Have a restful evening, ${addr}. Local state is saved and ready when you return.`,
+      text: `Have a restful evening${addrSuffix}. Local state is saved and ready when you return.`,
     };
   }
 
@@ -264,7 +266,7 @@ export function generateOfflineCompanionReply(
           naturalPhrase: rule.naturalPhrase,
           tip: rule.tip,
         },
-        text: `Got it, ${addr}. Quick fluency polish: try saying "${rule.naturalPhrase}" (${rule.tip}).`,
+        text: `Got it${addrSuffix}. Quick fluency polish: try saying "${rule.naturalPhrase}" (${rule.tip}).`,
       };
     }
   }
@@ -278,12 +280,12 @@ export function generateOfflineCompanionReply(
   if (looksUnclearOrGibberish) {
     return {
       intent: 'general',
-      text: `I did not understand "${trimmed}", ${addr}. Could you rephrase your request or specify a command (for example: "calculate 12 * 8", "add task ...", or "remember ...")?`,
+      text: `I did not understand "${trimmed}"${addrSuffix}. Could you rephrase your request or specify a command (for example: "calculate 12 * 8", "add task ...", or "remember ...")?`,
     };
   }
 
   return {
     intent: 'general',
-    text: `**Offline Core — not a language model.** I do not have a live neural model connected for "${trimmed}", ${addr}. For conversational AI, connect an API key, Local Ollama, or install ONNX weights in the **Models** tab. Deterministic tools (math, tasks, notes, memory, alarms, device controls) work immediately offline.`,
+    text: `**Offline Core — not a language model.** I do not have a live neural model connected for "${trimmed}"${addrSuffix}. For conversational AI, connect an API key, Local Ollama, or install ONNX weights in the **Models** tab. Deterministic tools (math, tasks, notes, memory, alarms, device controls) work immediately offline.`,
   };
 }

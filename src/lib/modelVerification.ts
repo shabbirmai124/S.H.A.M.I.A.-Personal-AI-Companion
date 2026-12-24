@@ -159,7 +159,7 @@ export const MODEL_WEIGHT_REGISTRY: Record<string, CanonicalModelWeightSpec> = {
   },
   'offline-core': {
     id: 'offline-core',
-    displayName: 'DeepSeek 2B · S.H.A.M.I.A. Offline Core',
+    displayName: 'S.H.A.M.I.A. Offline Core (Non-LLM)',
     hfModel: 'deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B',
     ollamaTag: 'deepseek-r1:1.5b',
     onnxBrowserRepo: 'onnx-community/DeepSeek-R1-Distill-Qwen-1.5B-ONNX',
@@ -289,7 +289,7 @@ export function buildStrictMismatchGuidance(params: {
   if (liveGemma3) {
     liveReadyLabels.push(`**Gemma 3 · Open Weights** (\`${liveGemma3}\`)`);
   }
-  liveReadyLabels.push('**DeepSeek 2B · S.H.A.M.I.A. Offline Core**');
+  liveReadyLabels.push('**S.H.A.M.I.A. Offline Core (Non-LLM)**');
 
   const liveReadyHint = `\n\nModels verified live with exact weights right now: ${liveReadyLabels.join(', ')}.`;
 

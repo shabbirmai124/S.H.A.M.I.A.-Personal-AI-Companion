@@ -28,6 +28,84 @@ export type ToolName =
   | 'calculate'
   | 'web_search';
 
+const READ_ONLY_TOOLS = new Set<ToolName>(['read_notes', 'read_memory', 'calculate', 'web_search']);
+
+export function isReadOnlyTool(toolName: string): boolean {
+  return READ_ONLY_TOOLS.has(toolName as ToolName);
+}
+
+/**
+ * Tokenizes natural search queries for FTS-style relevance scoring.
+ */
+export function tokenizeSearchQuery(query: string): string[] {
+  return Array.from(
+    new Set(
+      query
+        .toLowerCase()
+        .replace(/[^a-z0-9\s-]/g, ' ')
+        .split(/\s+/)
+        .map((t) => t.trim())
+        .filter((t) => t.length >= 2)
+    )
+  );
+}
+
+/**
+ * Ranked relevance scorer inspired by SQLite FTS5/BM25 for offline memory & notes.
+ */
+export function scoreTextRelevance(haystack: string, rawQuery: string): number {
+  const query = rawQuery.trim().toLowerCase();
+  if (!query) return 1;
+  const text = haystack.toLowerCase();
+  const compactText = text.replace(/[^a-z0-9]/g, '');
+  let score = 0;
+
+  if (text.includes(query)) {
+    score += 6;
+  }
+
+  const tokens = tokenizeSearchQuery(query);
+  if (tokens.length === 0) return score;
+
+  let matchedCount = 0;
+  for (const token of tokens) {
+    const compactToken = token.replace(/[^a-z0-9]/g, '');
+    if (text.includes(token)) {
+      matchedCount += 1;
+      score += 2.5;
+    } else if (compactToken.length >= 3 && compactText.includes(compactToken)) {
+      matchedCount += 1;
+      score += 2;
+    } else if (token.length >= 4 && text.includes(token.slice(0, Math.max(3, token.length - 1)))) {
+      matchedCount += 0.6;
+      score += 1;
+    }
+  }
+
+  if (matchedCount >= tokens.length) {
+    score += 2;
+  }
+  return score;
+}
+
+/**
+ * Normalizes common percentage expressions (e.g. "25% of 400", "15% off 200", "10% tip on 80")
+ * into safe arithmetic before recursive-descent evaluation.
+ */
+export function normalizePercentageExpression(raw: string): string {
+  const s = raw.trim();
+  const pctOf = s.match(/^(\d+(?:\.\d+)?)\s*%\s+of\s+(\d+(?:\.\d+)?)$/i);
+  if (pctOf) return `(${pctOf[1]}/100)*(${pctOf[2]})`;
+
+  const pctOff = s.match(/^(\d+(?:\.\d+)?)\s*%\s+off\s+(\d+(?:\.\d+)?)$/i);
+  if (pctOff) return `(${pctOff[2]})*(1-(${pctOff[1]}/100))`;
+
+  const pctAdd = s.match(/^(\d+(?:\.\d+)?)\s*%\s+(?:tip|tax|more|increase)\s+(?:on|of)\s+(\d+(?:\.\d+)?)$/i);
+  if (pctAdd) return `(${pctAdd[2]})*(1+(${pctAdd[1]}/100))`;
+
+  return s;
+}
+
 export interface ToolSchemaProperty {
   type: 'string' | 'number' | 'boolean';
   required?: boolean;
@@ -355,7 +433,8 @@ export function validateToolArguments(
  * Never uses eval() or Function().
  */
 export function evaluateSafeArithmetic(expr: string): { ok: true; value: number } | { ok: false; error: string } {
-  const cleaned = expr.replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-').trim();
+  const normalized = normalizePercentageExpression(expr);
+  const cleaned = normalized.replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-').trim();
   if (!cleaned) return { ok: false, error: 'Empty arithmetic expression.' };
   if (!/^[\d+\-*/%^().\s]+$/.test(cleaned)) {
     return { ok: false, error: 'Expression contains unsupported characters.' };
@@ -518,6 +597,9 @@ export interface ToolExecutionContext {
   isOnline: boolean;
   approvedOnce?: boolean;
   onWebSearch?: (query: string, signal?: AbortSignal) => Promise<{ summary: string; links: Array<{ title: string; uri: string; index?: number }> }>;
+  onCreateTask?: (title: string, priority: 'high' | 'normal') => void;
+  onCreateNote?: (content: string) => void;
+  onSaveMemory?: (key: string, value: string, category: MemoryFact['category']) => void;
   signal?: AbortSignal;
 }
 
@@ -603,13 +685,18 @@ export async function executeRegisteredTool(
     }
 
     case 'read_notes': {
-      const query = String(args.query || '').toLowerCase();
-      const matchedNotes = ctx.notes.filter(
-        (n) => !query || n.content.toLowerCase().includes(query)
-      );
-      const matchedTasks = ctx.tasks.filter(
-        (t) => !t.completed && (!query || t.title.toLowerCase().includes(query))
-      );
+      const query = String(args.query || '').trim();
+      const matchedNotes = ctx.notes
+        .map((n) => ({ item: n, score: scoreTextRelevance(n.content, query) }))
+        .filter((r) => r.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .map((r) => r.item);
+      const matchedTasks = ctx.tasks
+        .filter((t) => !t.completed)
+        .map((t) => ({ item: t, score: scoreTextRelevance(t.title, query) }))
+        .filter((r) => r.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .map((r) => r.item);
       const summaryParts: string[] = [];
       if (matchedTasks.length > 0) {
         summaryParts.push(
@@ -636,14 +723,15 @@ export async function executeRegisteredTool(
     }
 
     case 'read_memory': {
-      const query = String(args.query || '').toLowerCase();
-      const matches = ctx.memoryFacts.filter(
-        (m) =>
-          !query ||
-          m.key.toLowerCase().includes(query) ||
-          m.value.toLowerCase().includes(query) ||
-          m.category.toLowerCase().includes(query)
-      );
+      const query = String(args.query || '').trim();
+      const matches = ctx.memoryFacts
+        .map((m) => ({
+          item: m,
+          score: scoreTextRelevance(`${m.key} ${m.value} ${m.category}`, query),
+        }))
+        .filter((r) => r.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .map((r) => r.item);
       return {
         ok: true,
         toolName: def.name,
@@ -658,6 +746,76 @@ export async function executeRegisteredTool(
               ? `No long-term memories matched "${query}".`
               : 'Long-term memory is currently empty.',
         data: { count: matches.length, matches: matches.slice(0, 6) },
+      };
+    }
+
+    case 'create_task': {
+      const title = String(args.title);
+      const priority = args.priority === 'high' ? 'high' : 'normal';
+      if (ctx.onCreateTask) {
+        ctx.onCreateTask(title, priority);
+        return {
+          ok: true,
+          toolName: def.name,
+          status: 'ok',
+          observation: `Added task "${title}" (${priority} priority).`,
+          data: { title, priority, persisted: true },
+        };
+      }
+      return {
+        ok: true,
+        toolName: def.name,
+        status: 'ok',
+        observation: `Validated task "${title}" (${priority} priority).`,
+        data: { title, priority, persisted: false },
+      };
+    }
+
+    case 'create_note': {
+      const content = String(args.content);
+      if (ctx.onCreateNote) {
+        ctx.onCreateNote(content);
+        return {
+          ok: true,
+          toolName: def.name,
+          status: 'ok',
+          observation: `Saved note: "${content.slice(0, 80)}"`,
+          data: { content, persisted: true },
+        };
+      }
+      return {
+        ok: true,
+        toolName: def.name,
+        status: 'ok',
+        observation: `Validated note ready (${content.length} chars).`,
+        data: { content, persisted: false },
+      };
+    }
+
+    case 'save_memory': {
+      const key = String(args.key);
+      const value = String(args.value);
+      const category = (
+        ['preference', 'fact', 'academic', 'personal'].includes(String(args.category))
+          ? String(args.category)
+          : 'fact'
+      ) as MemoryFact['category'];
+      if (ctx.onSaveMemory) {
+        ctx.onSaveMemory(key, value, category);
+        return {
+          ok: true,
+          toolName: def.name,
+          status: 'ok',
+          observation: `Remembered ${key}: ${value}`,
+          data: { key, value, category, persisted: true },
+        };
+      }
+      return {
+        ok: true,
+        toolName: def.name,
+        status: 'ok',
+        observation: `Validated memory "${key}" ready.`,
+        data: { key, value, category, persisted: false },
       };
     }
 

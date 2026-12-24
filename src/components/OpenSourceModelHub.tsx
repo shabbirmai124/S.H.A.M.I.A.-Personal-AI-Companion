@@ -41,6 +41,15 @@ export interface ServerModelVerifyEntry {
   exactBackendModelId?: string;
 }
 
+export interface ServerProviderStatus {
+  googleGemmaApi?: boolean;
+  googleGeminiFallback?: boolean;
+  nvidiaNim?: boolean;
+  huggingfaceRouter?: boolean;
+  openRouter?: boolean;
+  serverOllama?: boolean;
+}
+
 interface OpenSourceModelHubProps {
   selectedModelId: string;
   ollamaUrl: string;
@@ -49,6 +58,7 @@ interface OpenSourceModelHubProps {
   ensembleEnabled: boolean;
   ensembleModelIds: string[];
   verifiedModelStatus: Record<string, ServerModelVerifyEntry>;
+  serverProviders?: ServerProviderStatus;
   localOllamaTags: string[];
   voicePersona?: VoicePersona;
   onChangeVoicePersona?: (persona: VoicePersona) => void;
@@ -76,6 +86,7 @@ export function OpenSourceModelHub({
   ensembleEnabled,
   ensembleModelIds,
   verifiedModelStatus,
+  serverProviders,
   localOllamaTags,
   voicePersona = 'female',
   onChangeVoicePersona,
@@ -350,6 +361,73 @@ export function OpenSourceModelHub({
         </div>
       </div>
 
+      {/* Preflight Provider Health Check (server env vars only — no secret inputs in browser) */}
+      <div className="rounded-xl bg-bg border border-outline p-3 flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-on-surface">
+            Provider Preflight Status
+          </span>
+          <span className="text-[11px] text-on-surface-muted">
+            Waterfall: OpenRouter → NVIDIA → HF → Ollama → Fallback
+          </span>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-[11px]">
+          {(
+            [
+              {
+                label: 'OpenRouter',
+                envHint: 'OPENROUTER_API_KEY',
+                ok: Boolean(serverProviders?.openRouter),
+              },
+              {
+                label: 'NVIDIA NIM',
+                envHint: 'NVIDIA_API_KEY',
+                ok: Boolean(serverProviders?.nvidiaNim),
+              },
+              {
+                label: 'HuggingFace',
+                envHint: 'HF_TOKEN',
+                ok: Boolean(serverProviders?.huggingfaceRouter),
+              },
+              {
+                label: 'Local Ollama',
+                envHint: ollamaUrl || '127.0.0.1:11434',
+                ok: localOllamaTags.length > 0 || Boolean(serverProviders?.serverOllama),
+              },
+              {
+                label: 'Cloud Fallback',
+                envHint: 'GEMINI_API_KEY',
+                ok: Boolean(
+                  serverProviders?.googleGeminiFallback || serverProviders?.googleGemmaApi
+                ),
+              },
+            ] as const
+          ).map((prov) => (
+            <div
+              key={prov.label}
+              title={prov.envHint}
+              className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface border border-outline"
+            >
+              <span className="text-on-surface-secondary truncate">{prov.label}</span>
+              <span
+                className={`inline-flex items-center gap-1 font-medium shrink-0 ${
+                  prov.ok ? 'text-success' : 'text-warning'
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${prov.ok ? 'bg-success' : 'bg-warning'}`}
+                  aria-hidden="true"
+                />
+                <span>{prov.ok ? 'Ready' : 'Setup'}</span>
+              </span>
+            </div>
+          ))}
+        </div>
+        <p className="text-[11px] text-on-surface-muted leading-snug">
+          Configure cloud keys in server environment variables (<code>.env</code>). For offline use, connect Local Ollama or install an ONNX model below.
+        </p>
+      </div>
+
       {/* Explicit GPU -> CPU Fallback Notice */}
       {fallbackNotice && (
         <div
@@ -417,8 +495,8 @@ export function OpenSourceModelHub({
         </div>
         <p className="text-[11px] text-on-surface-muted leading-snug">
           {strictModelMatch
-            ? 'Blocks silent substitution — replies only from exact selected weights.'
-            : 'Allows compatible fallback routing when the selected model is unreachable.'}
+            ? 'Optional guard ON — blocks replies unless exact model weights are connected.'
+            : 'Recommended: off by default so unconfigured models route cleanly through live fallback providers.'}
         </p>
       </div>
 
@@ -538,21 +616,24 @@ export function OpenSourceModelHub({
               hasExactOllama ||
               Boolean(serverVerify?.exactWeightsAvailableOnline);
 
+            const fallbackReady = Boolean(
+              serverProviders?.googleGeminiFallback || serverProviders?.googleGemmaApi
+            );
             const statusLabel = isLoadedInBrowser
               ? 'ONNX Loaded'
               : hasExactOllama
                 ? 'Ollama Live'
                 : serverVerify?.exactWeightsAvailableOnline
-                  ? 'API Live'
+                  ? 'Connected'
                   : model.runtime === 'built-in'
                     ? 'Rule Engine (No LLM)'
-                    : canInstallInBrowser
-                      ? 'ONNX / Key / Ollama'
-                      : 'Needs Key / Ollama';
+                    : fallbackReady && !strictModelMatch
+                      ? 'Setup required · Fallback ready'
+                      : 'Setup required';
 
             const statusClass = exactWeightsLive
               ? 'text-success'
-              : model.runtime === 'built-in' || canInstallInBrowser
+              : model.runtime === 'built-in'
                 ? 'text-primary-hover'
                 : 'text-warning';
 

@@ -120,8 +120,8 @@ export const MODEL_DISTINCT_PROFILES: Record<
     temperature: 0.4,
   },
   'offline-core': {
-    displayName: 'DeepSeek 2B · S.H.A.M.I.A. Offline Core',
-    architectureNote: 'Deterministic Local Rule Engine & Optional DeepSeek-R1 1.5B ONNX',
+    displayName: 'S.H.A.M.I.A. Offline Core (Non-LLM)',
+    architectureNote: 'Deterministic Local Rule Engine (non-LLM)',
     styleInstruction:
       'MODEL IDENTITY [Offline Core]: Be honest about capabilities and prioritize deterministic local tools.',
     temperature: 0.3,
@@ -139,8 +139,8 @@ export function buildShamiaSystemInstruction(
   activeModelLabel = 'Gemma 4',
   memoryFactsSummary: string[] = []
 ): string {
-  const addressAs = identity.addressAs.trim() || 'Sir';
-  const fullName = identity.fullName.trim() || 'Md Shabbir Mia';
+  const addressAs = identity.addressAs.trim();
+  const fullName = identity.fullName.trim();
   const profile = MODEL_DISTINCT_PROFILES[activeModelId] || {
     displayName: activeModelLabel,
     architectureNote: `${activeModelLabel} Open-Weight Engine`,
@@ -164,28 +164,34 @@ export function buildShamiaSystemInstruction(
       : 'No saved long-term memory facts.';
 
   const corePersona = [
-    `You are S.H.A.M.I.A., a local-first personal agent built for ${fullName}.`,
+    fullName
+      ? `You are S.H.A.M.I.A., a local-first personal agent for ${fullName}.`
+      : 'You are S.H.A.M.I.A., a local-first personal agent.',
     `ACTIVE MODEL ENGINE: "${profile.displayName}" (ID: "${activeModelId}" — ${profile.architectureNote}).`,
     profile.styleInstruction,
     `MODEL DISCLOSURE RULE: Do NOT mention or prefix your model name or ID in normal responses. ONLY state your active model name ("${profile.displayName}", ID: "${activeModelId}") when explicitly asked which model is running.`,
     `LANGUAGE RULE: Respond in clear, natural English unless the user writes in another language.`,
-    `ADDRESS RULE: Address the user respectfully as "${addressAs}".`,
+    addressAs
+      ? `ADDRESS RULE: Address the user respectfully as "${addressAs}".`
+      : 'ADDRESS RULE: Speak naturally without using honorifics like "Sir" unless the user requests one.',
     `CITATION RULE: When numbered web search results ([1], [2], ...) are provided, cite every web-sourced claim inline using those exact bracket markers (e.g., [1]). Never invent citations.`,
     `HONESTY RULE: Do not claim an action succeeded unless a tool call returned success or the user authorized it. If you cannot perform an action or lack valid arguments, ask clearly for clarification.`,
     `Permissions: [${permissionSummary}]. Long-term Memory: ${memoryText}. Priorities: ${activeTasksText}. Routine: ${activeRoutineText}. Syllabus: ${activeSyllabusText}.`,
   ].join('\n');
 
+  const userRef = addressAs || 'the user';
+
   if (detectedIntent === 'english-tutor') {
     return [
       corePersona,
-      `Coach ${addressAs} in spoken/written English with encouraging explanations (3-4 clear sentences) and end with a follow-up question. If suggesting a grammar polish, append [COACH_TIP]{"correction":"...","naturalPhrase":"...","tip":"..."}[/COACH_TIP].`,
+      `Coach ${userRef} in spoken/written English with encouraging explanations (3-4 clear sentences) and end with a follow-up question. If suggesting a grammar polish, append [COACH_TIP]{"correction":"...","naturalPhrase":"...","tip":"..."}[/COACH_TIP].`,
     ].join('\n\n');
   }
 
   if (detectedIntent === 'mental-support') {
     return [
       corePersona,
-      `Support ${addressAs} with calm, steady, empathetic perspective in 3-4 clear sentences.`,
+      `Support ${userRef} with calm, steady, empathetic perspective in 3-4 clear sentences.`,
     ].join('\n\n');
   }
 

@@ -37,8 +37,8 @@ export function createSafeId(prefix: string): string {
 }
 
 export const DEFAULT_USER_IDENTITY: UserIdentityProfile = {
-  fullName: 'Md Shabbir Mia',
-  addressAs: 'Sir',
+  fullName: '',
+  addressAs: '',
 };
 
 export const DEFAULT_DEVICE_CONTROLS: DeviceControlState = {
@@ -53,6 +53,7 @@ export const OPEN_SOURCE_MODEL_CATALOG: OpenSourceModelSpec[] = [
   {
     id: 'gemma-4-free',
     name: 'Gemma 4 · Real-Time Search',
+    shortName: 'Gemma 4',
     provider: 'Google · Open Weights + Optional Search',
     params: '4B – 27B Cloud',
     sizeLabel: 'Cloud API (Key Required) / ~2.5 GB Local',
@@ -73,6 +74,7 @@ export const OPEN_SOURCE_MODEL_CATALOG: OpenSourceModelSpec[] = [
   {
     id: 'gemma-3-free',
     name: 'Gemma 3 · Open Weights',
+    shortName: 'Gemma 3',
     provider: 'Google Open Source',
     params: '1B – 4B',
     sizeLabel: 'Cloud API / ~1.4 GB Q4',
@@ -93,6 +95,7 @@ export const OPEN_SOURCE_MODEL_CATALOG: OpenSourceModelSpec[] = [
   {
     id: 'qwen25-0.5b-webgpu',
     name: 'Qwen 2.5 0.5B (Offline Cache)',
+    shortName: 'Qwen 2.5 0.5B',
     provider: 'Browser WebGPU / WASM',
     params: '0.5B',
     sizeLabel: '~390 MB Cache',
@@ -112,6 +115,7 @@ export const OPEN_SOURCE_MODEL_CATALOG: OpenSourceModelSpec[] = [
   {
     id: 'smollm2-360m-webgpu',
     name: 'SmolLM2 360M (Ultra-Light)',
+    shortName: 'SmolLM2 360M',
     provider: 'Browser WebGPU / WASM',
     params: '0.36B',
     sizeLabel: '~260 MB Cache',
@@ -130,7 +134,8 @@ export const OPEN_SOURCE_MODEL_CATALOG: OpenSourceModelSpec[] = [
   },
   {
     id: 'offline-core',
-    name: 'DeepSeek 2B · S.H.A.M.I.A. Offline Core',
+    name: 'S.H.A.M.I.A. Offline Core (Non-LLM)',
+    shortName: 'Offline Core',
     provider: 'Built-In Rule Engine / Optional DeepSeek-R1 1.5B',
     params: 'Rule Engine (0 MB) / Optional 1.5B ONNX',
     sizeLabel: '0 MB Instant · Optional ~1.0 GB Q4',
@@ -150,6 +155,7 @@ export const OPEN_SOURCE_MODEL_CATALOG: OpenSourceModelSpec[] = [
   {
     id: 'qwen3-8b-chinese',
     name: 'Qwen 3 8B (Chinese Open Weight)',
+    shortName: 'Qwen 3 8B',
     provider: 'Alibaba Apache 2.0',
     params: '8B',
     sizeLabel: 'API / ~4.8 GB Q4 Ollama',
@@ -169,6 +175,7 @@ export const OPEN_SOURCE_MODEL_CATALOG: OpenSourceModelSpec[] = [
   {
     id: 'qwen3-4b-edge',
     name: 'Qwen 3 4B (Phone Efficiency)',
+    shortName: 'Qwen 3 4B',
     provider: 'Alibaba Apache 2.0',
     params: '4B',
     sizeLabel: 'API / ~2.4 GB Q4',
@@ -189,6 +196,7 @@ export const OPEN_SOURCE_MODEL_CATALOG: OpenSourceModelSpec[] = [
   {
     id: 'minicpm-o-26',
     name: 'MiniCPM-o 2.6 8B (Voice AI)',
+    shortName: 'MiniCPM-o 2.6',
     provider: 'OpenBMB Tsinghua Open Source',
     params: '8B',
     sizeLabel: 'API / ~4.9 GB Q4 Ollama',
@@ -208,6 +216,7 @@ export const OPEN_SOURCE_MODEL_CATALOG: OpenSourceModelSpec[] = [
   {
     id: 'glm-4-9b',
     name: 'GLM-4 9B Chat (Zhipu Open)',
+    shortName: 'GLM-4 9B',
     provider: 'Zhipu AI Apache 2.0',
     params: '9B',
     sizeLabel: 'API / ~5.3 GB Q4 Ollama',
@@ -227,6 +236,7 @@ export const OPEN_SOURCE_MODEL_CATALOG: OpenSourceModelSpec[] = [
   {
     id: 'nemotron-nano-8b',
     name: 'NVIDIA Nemotron Nano 8B',
+    shortName: 'Nemotron 8B',
     provider: 'NVIDIA Open Model License',
     params: '8B',
     sizeLabel: 'NVIDIA NIM / HF / ~4.7 GB Ollama',
@@ -246,6 +256,7 @@ export const OPEN_SOURCE_MODEL_CATALOG: OpenSourceModelSpec[] = [
   {
     id: 'nemotron-mini-4b',
     name: 'NVIDIA Nemotron Mini 4B',
+    shortName: 'Nemotron 4B',
     provider: 'NVIDIA Open Model License',
     params: '4B',
     sizeLabel: 'NVIDIA NIM / HF / ~2.3 GB Ollama',
@@ -265,6 +276,7 @@ export const OPEN_SOURCE_MODEL_CATALOG: OpenSourceModelSpec[] = [
   {
     id: 'gpt-oss-20b-free',
     name: 'GPT-OSS 20B (Open Weights)',
+    shortName: 'GPT-OSS 20B',
     provider: 'OpenAI Apache 2.0',
     params: '20B MoE',
     sizeLabel: 'API / ~13 GB Ollama',
@@ -284,6 +296,7 @@ export const OPEN_SOURCE_MODEL_CATALOG: OpenSourceModelSpec[] = [
   {
     id: 'llama-32-free',
     name: 'Llama 3.2 1B Instruct',
+    shortName: 'Llama 3.2 1B',
     provider: 'Meta Open Source',
     params: '1.2B',
     sizeLabel: 'API / ~780 MB Q4',
@@ -304,6 +317,7 @@ export const OPEN_SOURCE_MODEL_CATALOG: OpenSourceModelSpec[] = [
   {
     id: 'qwen25-1.5b-edge',
     name: 'Qwen 2.5 1.5B Instruct',
+    shortName: 'Qwen 2.5 1.5B',
     provider: 'Alibaba Apache 2.0',
     params: '1.5B',
     sizeLabel: 'API / ~980 MB Q4',
@@ -324,6 +338,7 @@ export const OPEN_SOURCE_MODEL_CATALOG: OpenSourceModelSpec[] = [
   {
     id: 'phi35-mini-free',
     name: 'Phi-3.5 Mini Instruct',
+    shortName: 'Phi-3.5 Mini',
     provider: 'Microsoft MIT Open Source',
     params: '3.8B Q4',
     sizeLabel: 'API / ~2.1 GB Q4',
@@ -344,6 +359,7 @@ export const OPEN_SOURCE_MODEL_CATALOG: OpenSourceModelSpec[] = [
   {
     id: 'smollm2-1.7b-edge',
     name: 'SmolLM2 1.7B Instruct',
+    shortName: 'SmolLM2 1.7B',
     provider: 'Hugging Face Apache 2.0',
     params: '1.7B',
     sizeLabel: 'API / ~1.0 GB',
@@ -479,14 +495,6 @@ export const INITIAL_NOTES: NoteItem[] = [
 export const INITIAL_MEMORY_FACTS: MemoryFact[] = [
   {
     id: 'mem-1',
-    key: 'Preferred Address',
-    value: 'Address user respectfully as Sir',
-    category: 'preference',
-    createdAt: '2026-11-17T08:30:00.000Z',
-    updatedAt: '2026-11-17T08:30:00.000Z',
-  },
-  {
-    id: 'mem-2',
     key: 'Focus Areas',
     value: 'Computer Science (Algorithms, OS), spoken English fluency, and local-first AI tools',
     category: 'academic',

@@ -1,28 +1,28 @@
 @import "tailwindcss";
 
 @theme {
-  /* Elevation Hierarchy (3 distinct luminance tiers + visible 1px outline) */
+  /* Obsidian Dark Design Tokens (Strict Luminance Hierarchy + 1px Outline) */
   --color-bg: #05080f;
-  --color-surface: #0b1018;
-  --color-surface-elevated: #121a26;
-  --color-surface-variant: #192434;
-  --color-outline: rgba(148, 163, 184, 0.22);
-  --color-outline-strong: rgba(148, 163, 184, 0.36);
+  --color-surface: #0b1220;
+  --color-surface-elevated: #121b2e;
+  --color-surface-variant: #1a2540;
+  --color-outline: #26334d;
+  --color-outline-strong: #364769;
 
-  /* WCAG AA Verified Text Tokens (all >= 4.5:1 against surface & elevated) */
-  --color-on-surface: #eef2f7;
-  --color-on-surface-secondary: #cbd5e1;
-  --color-on-surface-muted: #94a3b8;
+  /* WCAG AA Verified Text Tokens (>= 4.5:1 on surface & elevated) */
+  --color-on-surface: #e6edf7;
+  --color-on-surface-secondary: #c5d1e3;
+  --color-on-surface-muted: #8b9bb4;
 
-  /* Accent Discipline: Cyan primary, Sapphire secondary, Violet tertiary (thinking only) */
-  --color-primary: #38bdf8;
-  --color-primary-hover: #7dd3fc;
-  --color-primary-container: rgba(56, 189, 248, 0.14);
+  /* Accent Discipline: Cyan primary only; Amber for cloud/fallback/warnings; Violet strictly for thinking */
+  --color-primary: #22d3ee;
+  --color-primary-hover: #67e8f9;
+  --color-primary-container: rgba(34, 211, 238, 0.14);
   --color-on-primary: #05080f;
-  --color-secondary: #60a5fa;
+  --color-secondary: #38bdf8;
   --color-tertiary: #a78bfa;
 
-  /* Semantic Status Colors (strictly semantic use only) */
+  /* Semantic Status Colors */
   --color-success: #34d399;
   --color-success-container: rgba(52, 211, 153, 0.14);
   --color-warning: #fbbf24;
@@ -30,16 +30,16 @@
   --color-error: #fb7185;
   --color-error-container: rgba(244, 63, 94, 0.16);
 
-  /* Typography (2 families max: Sans for prose, Mono for HUD telemetry) */
+  /* Typography */
   --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* Radius Scale */
-  --radius-sm: 0.5rem;   /* 8px */
-  --radius-md: 0.75rem;  /* 12px */
-  --radius-lg: 1rem;     /* 16px */
-  --radius-full: 9999px;
+  /* Unified Radius Scale (8 / 12 / 16 / 9999) */
+  --radius-sm: 0.5rem;   /* 8px chips & small controls */
+  --radius-md: 0.75rem;  /* 12px inputs & buttons */
+  --radius-lg: 1rem;     /* 16px cards & bubbles */
+  --radius-full: 9999px; /* status pills */
 }
 
 @layer base {
@@ -64,7 +64,6 @@
     font-variant-numeric: tabular-nums;
   }
 
-  /* Ensure clear keyboard focus rings everywhere */
   :focus-visible {
     outline: 2px solid var(--color-primary);
     outline-offset: 2px;
@@ -131,7 +130,6 @@
   animation: dial-breathe 3.6s ease-in-out infinite;
 }
 
-/* Pause animations cleanly when tab/app is backgrounded */
 .app-hidden .animate-core-slow,
 .app-hidden .animate-core-fast,
 .app-hidden .animate-core-reverse,

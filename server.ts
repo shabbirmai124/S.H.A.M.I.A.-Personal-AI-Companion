@@ -73,7 +73,7 @@ const MODEL_LABELS: Record<string, string> = {
   'smollm2-1.7b-edge': 'SmolLM2 1.7B Instruct',
   'qwen25-0.5b-webgpu': 'Qwen 2.5 0.5B (Offline Cache)',
   'smollm2-360m-webgpu': 'SmolLM2 360M (Ultra-Light)',
-  'offline-core': 'DeepSeek 2B · S.H.A.M.I.A. Offline Core',
+  'offline-core': 'S.H.A.M.I.A. Offline Core (Non-LLM)',
 };
 
 let cachedLiveGemmaModels: { fetchedAt: number; models: string[] } | null = null;
@@ -157,6 +157,14 @@ function resolveBestOnlineExactProvider(
     }
   }
 
+  if (spec.openRouterModel && getConfiguredKey('OPENROUTER_API_KEY', 'MY_OPENROUTER_API_KEY')) {
+    return {
+      exactWeightsAvailable: true,
+      provider: 'openrouter',
+      backendModelId: spec.openRouterModel,
+    };
+  }
+
   if (spec.nvidiaModel && getConfiguredKey('NVIDIA_API_KEY', 'MY_NVIDIA_API_KEY')) {
     return {
       exactWeightsAvailable: true,
@@ -170,14 +178,6 @@ function resolveBestOnlineExactProvider(
       exactWeightsAvailable: true,
       provider: 'huggingface-router',
       backendModelId: spec.hfModel,
-    };
-  }
-
-  if (spec.openRouterModel && getConfiguredKey('OPENROUTER_API_KEY', 'MY_OPENROUTER_API_KEY')) {
-    return {
-      exactWeightsAvailable: true,
-      provider: 'openrouter',
-      backendModelId: spec.openRouterModel,
     };
   }
 
@@ -200,7 +200,8 @@ async function callVerifiedOpenAiProvider(params: {
   temperature: number;
   extraHeaders?: Record<string, string>;
   signal?: AbortSignal;
-}): Promise<{ text: string; executedModel: string } | null> {
+  strictMatch?: boolean;
+}): Promise<{ text: string; executedModel: string; exactMatch: boolean } | null> {
   try {
     const timeoutSignal = AbortSignal.timeout(60000);
     const combinedSignal =
@@ -232,8 +233,11 @@ async function callVerifiedOpenAiProvider(params: {
     const returnedModel = (json.model || '').trim();
     if (!text) return null;
 
-    // Strict check: if provider returned a model ID, verify it matches the exact requested model
-    if (returnedModel && !doesBackendModelMatch(params.expectedModel, returnedModel)) {
+    const exactMatch =
+      !returnedModel || doesBackendModelMatch(params.expectedModel, returnedModel);
+
+    // Only reject mismatched returned model IDs when strict mode is explicitly enabled
+    if (params.strictMatch && !exactMatch) {
       console.warn(
         `[S.H.A.M.I.A. Strict Reject] Provider ${params.url} returned "${returnedModel}" instead of requested "${params.expectedModel}".`
       );
@@ -243,6 +247,7 @@ async function callVerifiedOpenAiProvider(params: {
     return {
       text,
       executedModel: returnedModel || params.expectedModel,
+      exactMatch,
     };
   } catch {
     return null;
@@ -666,6 +671,14 @@ async function createApp() {
     res.json({
       ok: true,
       providers,
+      defaultFallbackReady: Boolean(
+        providers.googleGeminiFallback ||
+          providers.googleGemmaApi ||
+          providers.openRouter ||
+          providers.nvidiaNim ||
+          providers.huggingfaceRouter ||
+          providers.serverOllama
+      ),
       liveGemmaModels,
       models,
     });
@@ -695,18 +708,20 @@ async function createApp() {
     const message = typeof body.message === 'string' ? body.message.trim() : '';
 
     const identity: UserIdentityProfile = {
-      fullName: body.identity?.fullName?.trim() || 'Md Shabbir Mia',
-      addressAs: body.identity?.addressAs?.trim() || 'Sir',
+      fullName: body.identity?.fullName?.trim() || '',
+      addressAs: body.identity?.addressAs?.trim() || '',
     };
     const addr = identity.addressAs;
+    const addrSuffix = addr ? `, ${addr}` : '';
 
     if (!message) {
-      res.status(400).json({ error: `A message is required, ${addr}.` });
+      res.status(400).json({ error: `A message is required${addrSuffix}.` });
       return;
     }
 
     const requestedModelId = (body.modelId || 'gemma-4-free').trim();
-    const strictModelMatch = body.strictModelMatch !== false;
+    // Default strict verification to OFF so users are never dead-ended unless they opt in
+    const strictModelMatch = body.strictModelMatch === true;
     const modelProfile = MODEL_DISTINCT_PROFILES[requestedModelId];
     const weightSpec = MODEL_WEIGHT_REGISTRY[requestedModelId];
     const modelLabel =
@@ -927,93 +942,7 @@ async function createApp() {
     }
 
     // =========================================================================
-    // PATH 2: Exact NVIDIA NIM Open-Weight API (NVIDIA_API_KEY)
-    // =========================================================================
-    const nvidiaKey = getConfiguredKey('NVIDIA_API_KEY', 'MY_NVIDIA_API_KEY');
-    if (nvidiaKey && weightSpec?.nvidiaModel && !clientAbort.signal.aborted) {
-      const nvidiaRes = await callVerifiedOpenAiProvider({
-        url: 'https://integrate.api.nvidia.com/v1/chat/completions',
-        apiKey: nvidiaKey,
-        expectedModel: weightSpec.nvidiaModel,
-        messages: openMessages,
-        temperature: modelProfile?.temperature ?? 0.4,
-        signal: clientAbort.signal,
-      });
-      if (clientAbort.signal.aborted) return;
-      if (nvidiaRes) {
-        const { cleanText, coachingTip } = extractCoachingTip(nvidiaRes.text);
-        const provenance = createVerifiedProvenance({
-          requestedModelId,
-          requestedModelLabel: modelLabel,
-          executedProvider: 'nvidia-nim',
-          executedModelId: nvidiaRes.executedModel,
-          strictMode: strictModelMatch,
-          exactWeightsVerified: true,
-        });
-        res.json({
-          replyText: enforceActiveModelOutput(
-            cleanText || nvidiaRes.text,
-            modelLabel,
-            requestedModelId
-          ),
-          coachingTip,
-          showBreathingTool: detectedIntent === 'mental-support',
-          groundingLinks: preFetchedSearchLinks.slice(0, 4),
-          source: useResearch ? 'cloud-research' : 'cloud-gemini',
-          modelLabel,
-          activeModelId: requestedModelId,
-          requestedModelId,
-          provenance,
-        });
-        return;
-      }
-    }
-
-    // =========================================================================
-    // PATH 3: Exact HuggingFace Inference Router (HF_TOKEN)
-    // =========================================================================
-    const hfToken = getConfiguredKey('HF_TOKEN', 'MY_HUGGINGFACE_TOKEN');
-    if (hfToken && weightSpec?.hfModel && !clientAbort.signal.aborted) {
-      const hfRes = await callVerifiedOpenAiProvider({
-        url: 'https://router.huggingface.co/v1/chat/completions',
-        apiKey: hfToken,
-        expectedModel: weightSpec.hfModel,
-        messages: openMessages,
-        temperature: modelProfile?.temperature ?? 0.4,
-        signal: clientAbort.signal,
-      });
-      if (clientAbort.signal.aborted) return;
-      if (hfRes) {
-        const { cleanText, coachingTip } = extractCoachingTip(hfRes.text);
-        const provenance = createVerifiedProvenance({
-          requestedModelId,
-          requestedModelLabel: modelLabel,
-          executedProvider: 'huggingface-router',
-          executedModelId: hfRes.executedModel,
-          strictMode: strictModelMatch,
-          exactWeightsVerified: true,
-        });
-        res.json({
-          replyText: enforceActiveModelOutput(
-            cleanText || hfRes.text,
-            modelLabel,
-            requestedModelId
-          ),
-          coachingTip,
-          showBreathingTool: detectedIntent === 'mental-support',
-          groundingLinks: preFetchedSearchLinks.slice(0, 4),
-          source: useResearch ? 'cloud-research' : 'cloud-gemini',
-          modelLabel,
-          activeModelId: requestedModelId,
-          requestedModelId,
-          provenance,
-        });
-        return;
-      }
-    }
-
-    // =========================================================================
-    // PATH 4: Exact OpenRouter Open-Weight API (OPENROUTER_API_KEY)
+    // PATH 2: OpenRouter Open-Weight API (OPENROUTER_API_KEY)
     // =========================================================================
     const openRouterKey = getConfiguredKey('OPENROUTER_API_KEY', 'MY_OPENROUTER_API_KEY');
     if (openRouterKey && weightSpec?.openRouterModel && !clientAbort.signal.aborted) {
@@ -1027,6 +956,7 @@ async function createApp() {
           'X-Title': 'S.H.A.M.I.A.',
         },
         signal: clientAbort.signal,
+        strictMatch: strictModelMatch,
       });
       if (clientAbort.signal.aborted) return;
       if (orRes) {
@@ -1037,7 +967,7 @@ async function createApp() {
           executedProvider: 'openrouter',
           executedModelId: orRes.executedModel,
           strictMode: strictModelMatch,
-          exactWeightsVerified: true,
+          exactWeightsVerified: orRes.exactMatch,
         });
         res.json({
           replyText: enforceActiveModelOutput(
@@ -1052,6 +982,106 @@ async function createApp() {
           modelLabel,
           activeModelId: requestedModelId,
           requestedModelId,
+          fallbackUsed: !orRes.exactMatch,
+          fallbackNotice: orRes.exactMatch
+            ? undefined
+            : `Using fallback: ${orRes.executedModel} (OpenRouter)`,
+          provenance,
+        });
+        return;
+      }
+    }
+
+    // =========================================================================
+    // PATH 3: NVIDIA NIM Open-Weight API (NVIDIA_API_KEY)
+    // =========================================================================
+    const nvidiaKey = getConfiguredKey('NVIDIA_API_KEY', 'MY_NVIDIA_API_KEY');
+    if (nvidiaKey && weightSpec?.nvidiaModel && !clientAbort.signal.aborted) {
+      const nvidiaRes = await callVerifiedOpenAiProvider({
+        url: 'https://integrate.api.nvidia.com/v1/chat/completions',
+        apiKey: nvidiaKey,
+        expectedModel: weightSpec.nvidiaModel,
+        messages: openMessages,
+        temperature: modelProfile?.temperature ?? 0.4,
+        signal: clientAbort.signal,
+        strictMatch: strictModelMatch,
+      });
+      if (clientAbort.signal.aborted) return;
+      if (nvidiaRes) {
+        const { cleanText, coachingTip } = extractCoachingTip(nvidiaRes.text);
+        const provenance = createVerifiedProvenance({
+          requestedModelId,
+          requestedModelLabel: modelLabel,
+          executedProvider: 'nvidia-nim',
+          executedModelId: nvidiaRes.executedModel,
+          strictMode: strictModelMatch,
+          exactWeightsVerified: nvidiaRes.exactMatch,
+        });
+        res.json({
+          replyText: enforceActiveModelOutput(
+            cleanText || nvidiaRes.text,
+            modelLabel,
+            requestedModelId
+          ),
+          coachingTip,
+          showBreathingTool: detectedIntent === 'mental-support',
+          groundingLinks: preFetchedSearchLinks.slice(0, 4),
+          source: useResearch ? 'cloud-research' : 'cloud-gemini',
+          modelLabel,
+          activeModelId: requestedModelId,
+          requestedModelId,
+          fallbackUsed: !nvidiaRes.exactMatch,
+          fallbackNotice: nvidiaRes.exactMatch
+            ? undefined
+            : `Using fallback: ${nvidiaRes.executedModel} (NVIDIA NIM)`,
+          provenance,
+        });
+        return;
+      }
+    }
+
+    // =========================================================================
+    // PATH 4: HuggingFace Inference Router (HF_TOKEN)
+    // =========================================================================
+    const hfToken = getConfiguredKey('HF_TOKEN', 'MY_HUGGINGFACE_TOKEN');
+    if (hfToken && weightSpec?.hfModel && !clientAbort.signal.aborted) {
+      const hfRes = await callVerifiedOpenAiProvider({
+        url: 'https://router.huggingface.co/v1/chat/completions',
+        apiKey: hfToken,
+        expectedModel: weightSpec.hfModel,
+        messages: openMessages,
+        temperature: modelProfile?.temperature ?? 0.4,
+        signal: clientAbort.signal,
+        strictMatch: strictModelMatch,
+      });
+      if (clientAbort.signal.aborted) return;
+      if (hfRes) {
+        const { cleanText, coachingTip } = extractCoachingTip(hfRes.text);
+        const provenance = createVerifiedProvenance({
+          requestedModelId,
+          requestedModelLabel: modelLabel,
+          executedProvider: 'huggingface-router',
+          executedModelId: hfRes.executedModel,
+          strictMode: strictModelMatch,
+          exactWeightsVerified: hfRes.exactMatch,
+        });
+        res.json({
+          replyText: enforceActiveModelOutput(
+            cleanText || hfRes.text,
+            modelLabel,
+            requestedModelId
+          ),
+          coachingTip,
+          showBreathingTool: detectedIntent === 'mental-support',
+          groundingLinks: preFetchedSearchLinks.slice(0, 4),
+          source: useResearch ? 'cloud-research' : 'cloud-gemini',
+          modelLabel,
+          activeModelId: requestedModelId,
+          requestedModelId,
+          fallbackUsed: !hfRes.exactMatch,
+          fallbackNotice: hfRes.exactMatch
+            ? undefined
+            : `Using fallback: ${hfRes.executedModel} (HuggingFace)`,
           provenance,
         });
         return;
@@ -1160,7 +1190,66 @@ async function createApp() {
           message
         );
 
-      const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+      const candidateModels = ['gemini-helium', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
+
+      // Prefer Interactions API on @google/genai >= 3.x for reliable text + search grounding
+      if (!mayNeedDeviceTools && typeof ai.interactions?.create === 'function') {
+        const historyTranscript = (body.history || [])
+          .slice(-6)
+          .map((t) => {
+            const clean = sanitizeHistoryTurnText(t.text || '');
+            return clean ? `${t.role === 'user' ? 'User' : 'Assistant'}: ${clean}` : '';
+          })
+          .filter(Boolean)
+          .join('\n');
+        const fullInput = historyTranscript
+          ? `Previous conversation:\n${historyTranscript}\n\nUser: ${message}${searchPromptBlock}`
+          : `${message}${searchPromptBlock}`;
+
+        for (const candidateModel of candidateModels) {
+          try {
+            const interaction = await ai.interactions.create({
+              model: candidateModel,
+              input: fullInput,
+              system_instruction: `${systemInstruction}${searchPromptBlock}`,
+              store: false,
+              ...(useResearch ? { tools: [{ type: 'google_search' as const }] } : {}),
+            });
+            const rawText = (interaction.output_text || '').trim();
+            if (!rawText) continue;
+            const { cleanText, coachingTip } = extractCoachingTip(rawText);
+            const finalText = enforceActiveModelOutput(cleanText || rawText, modelLabel, requestedModelId);
+            const provenance = createVerifiedProvenance({
+              requestedModelId,
+              requestedModelLabel: modelLabel,
+              executedProvider: 'google-gemini-fallback',
+              executedModelId: candidateModel,
+              strictMode: strictModelMatch,
+              exactWeightsVerified: false,
+            });
+            res.json({
+              replyText: finalText,
+              coachingTip,
+              showBreathingTool: detectedIntent === 'mental-support',
+              groundingLinks: preFetchedSearchLinks.slice(0, 5),
+              source: useResearch ? 'cloud-research' : 'cloud-gemini',
+              modelLabel,
+              activeModelId: requestedModelId,
+              requestedModelId,
+              fallbackUsed: true,
+              fallbackModel: candidateModel,
+              fallbackNotice: `Using fallback: ${candidateModel}`,
+              provenance,
+            });
+            return;
+          } catch (err) {
+            console.warn(
+              `[S.H.A.M.I.A. Interactions Fallback] ${candidateModel} failed:`,
+              err instanceof Error ? err.message : String(err)
+            );
+          }
+        }
+      }
 
       for (const candidateModel of candidateModels) {
         try {
@@ -1169,12 +1258,10 @@ async function createApp() {
             `${message}${searchPromptBlock}`
           );
 
-          // Do not pass deprecated sampling params (temperature/topP/topK) or maxOutputTokens to gemini-4-hydrogen
           const config: Record<string, unknown> = {
             systemInstruction: `${systemInstruction}${searchPromptBlock}`,
           };
 
-          // Never combine googleSearch and functionDeclarations in the same request
           if (useResearch && !mayNeedDeviceTools) {
             config.tools = [{ googleSearch: {} }];
           } else if (mayNeedDeviceTools) {
@@ -1414,6 +1501,9 @@ async function createApp() {
               modelLabel,
               activeModelId: requestedModelId,
               requestedModelId,
+              fallbackUsed: true,
+              fallbackModel: candidateModel,
+              fallbackNotice: `Using fallback: ${candidateModel}`,
               provenance,
             });
             return;
@@ -1458,6 +1548,12 @@ async function createApp() {
       modelLabel,
       activeModelId: requestedModelId,
       requestedModelId,
+      fallbackUsed: requestedModelId !== 'offline-core',
+      fallbackModel: requestedModelId !== 'offline-core' ? 'offline-core' : undefined,
+      fallbackNotice:
+        requestedModelId !== 'offline-core'
+          ? 'Using fallback: Offline Core (rule engine)'
+          : undefined,
       provenance,
     });
   });

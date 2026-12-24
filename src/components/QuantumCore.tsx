@@ -9,11 +9,11 @@ interface QuantumCoreProps {
 }
 
 const STATE_LABELS: Record<CoreVisualState, string> = {
-  idle: 'Ready · Tap dial to speak',
-  listening: 'Listening to voice input',
-  thinking: 'Running agent loop',
-  speaking: 'Speaking response',
-  'awaiting-permission': 'Authorization required',
+  idle: 'Tap to speak',
+  listening: 'Listening…',
+  thinking: 'Generating…',
+  speaking: 'Speaking…',
+  'awaiting-permission': 'Approval needed',
 };
 
 /**

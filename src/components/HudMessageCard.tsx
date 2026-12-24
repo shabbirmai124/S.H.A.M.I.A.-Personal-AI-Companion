@@ -1,9 +1,12 @@
 import { useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Copy,
+  Cpu,
   ExternalLink,
   ListChecks,
   Phone,
@@ -15,6 +18,11 @@ import {
   Volume2,
 } from 'lucide-react';
 import { SYSTEM_NAME } from '../lib/memoryStore';
+import {
+  getMessageRuntimeBadgeLabel,
+  getMessageRuntimeMode,
+  getRuntimeBadgeMeta,
+} from '../lib/runtimeMeta';
 import type { GroundingLink, HudMessage, PendingAction } from '../types/shamia';
 import { BreathingGuide } from './BreathingGuide';
 
@@ -29,16 +37,53 @@ interface HudMessageCardProps {
   ) => void;
   onSpeakMessage?: (text: string) => void;
   onRetryPrompt?: (prompt: string) => void;
+  onOpenModels?: () => void;
+  onSwitchOllama?: () => void;
 }
 
-const SOURCE_TEXT: Record<NonNullable<HudMessage['source']>, string> = {
-  'offline-core': 'Offline Core (Non-LLM)',
-  'webgpu-local': 'Local ONNX',
-  'ollama-local': 'Local Ollama',
-  'cloud-gemini': 'Cloud API',
-  'cloud-research': 'Cited Web Search',
-  'permission-gate': 'Permission Vault',
-};
+function CodeBlock({ lang, code }: { lang: string; code: string }) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = () => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      void navigator.clipboard.writeText(code).then(() => {
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1800);
+      });
+    }
+  };
+
+  return (
+    <div className="my-2.5 rounded-xl bg-bg border border-outline overflow-hidden">
+      <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-outline bg-surface">
+        <span className="font-mono text-[11px] text-on-surface-muted uppercase tracking-wide">
+          {lang || 'code'}
+        </span>
+        <button
+          type="button"
+          onClick={handleCopy}
+          aria-label="Copy code block"
+          className="min-h-[30px] px-2 rounded-lg text-[11px] font-medium text-on-surface-secondary hover:text-primary hover:bg-surface-elevated inline-flex items-center gap-1 transition-colors"
+        >
+          {copied ? (
+            <>
+              <Check className="w-3.5 h-3.5 text-success" aria-hidden="true" />
+              <span className="text-success">Copied</span>
+            </>
+          ) : (
+            <>
+              <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Copy</span>
+            </>
+          )}
+        </button>
+      </div>
+      <pre className="p-3 overflow-x-auto font-mono text-xs text-on-surface-secondary leading-relaxed">
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+}
 
 function renderInlineTokens(text: string, groundingLinks?: GroundingLink[]) {
   const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\[\d+\])/g);
@@ -54,7 +99,7 @@ function renderInlineTokens(text: string, groundingLinks?: GroundingLink[]) {
       return (
         <code
           key={idx}
-          className="px-1.5 py-0.5 rounded bg-surface-variant text-primary-hover font-mono text-[13px]"
+          className="px-1.5 py-0.5 rounded bg-surface border border-outline text-primary-hover font-mono text-[13px]"
         >
           {tok.slice(1, -1)}
         </code>
@@ -71,7 +116,7 @@ function renderInlineTokens(text: string, groundingLinks?: GroundingLink[]) {
             href={target.uri}
             target="_blank"
             rel="noopener noreferrer"
-            title={`${target.title}`}
+            title={target.title}
             aria-label={`Source ${citeNum}: ${target.title}`}
             className="inline-flex items-center px-1 mx-0.5 rounded bg-primary-container text-primary-hover font-mono-tabular text-[11px] font-semibold hover:underline"
           >
@@ -88,15 +133,11 @@ function renderFormattedText(text: string, groundingLinks?: GroundingLink[]) {
   const blocks = text.split(/(```[\s\S]*?```)/g);
   return blocks.map((block, blockIdx) => {
     if (block.startsWith('```') && block.endsWith('```')) {
-      const inner = block.slice(3, -3).replace(/^[a-z0-9_-]+\n/i, '');
-      return (
-        <pre
-          key={`code-${blockIdx}`}
-          className="my-2 p-3 rounded-lg bg-bg border border-outline overflow-x-auto font-mono text-xs text-on-surface-secondary leading-relaxed"
-        >
-          <code>{inner}</code>
-        </pre>
-      );
+      const rawInner = block.slice(3, -3);
+      const langMatch = rawInner.match(/^([a-z0-9_+-]+)\n/i);
+      const lang = langMatch ? langMatch[1] : '';
+      const code = langMatch ? rawInner.slice(langMatch[0].length) : rawInner;
+      return <CodeBlock key={`code-${blockIdx}`} lang={lang} code={code} />;
     }
 
     const lines = block.split('\n');
@@ -113,7 +154,7 @@ function renderFormattedText(text: string, groundingLinks?: GroundingLink[]) {
         return (
           <span
             key={`${blockIdx}-${lineIdx}`}
-            className="block font-semibold text-primary-hover text-[15px] pt-1.5"
+            className="block font-semibold text-on-surface text-[15px] pt-1.5"
           >
             {renderInlineTokens(headingMatch[1], groundingLinks)}
           </span>
@@ -123,7 +164,7 @@ function renderFormattedText(text: string, groundingLinks?: GroundingLink[]) {
       if (bulletMatch) {
         return (
           <span key={`${blockIdx}-${lineIdx}`} className="flex items-start gap-2 pl-1">
-            <span className="text-primary select-none shrink-0" aria-hidden="true">
+            <span className="text-on-surface-muted select-none shrink-0" aria-hidden="true">
               •
             </span>
             <span className="min-w-0 flex-1">
@@ -136,7 +177,7 @@ function renderFormattedText(text: string, groundingLinks?: GroundingLink[]) {
       if (numMatch) {
         return (
           <span key={`${blockIdx}-${lineIdx}`} className="flex items-start gap-2 pl-1">
-            <span className="text-primary font-mono-tabular text-xs mt-1 shrink-0">
+            <span className="text-on-surface-muted font-mono-tabular text-xs mt-1 shrink-0">
               {numMatch[1]}.
             </span>
             <span className="min-w-0 flex-1">
@@ -160,10 +201,13 @@ export function HudMessageCard({
   onResolveAction,
   onSpeakMessage,
   onRetryPrompt,
+  onOpenModels,
+  onSwitchOllama,
 }: HudMessageCardProps) {
   const isUser = message.role === 'user';
   const action = message.pendingAction;
   const [traceOpen, setTraceOpen] = useState(false);
+  const [errorExpanded, setErrorExpanded] = useState(false);
 
   const [phoneInput, setPhoneInput] = useState(
     action?.payload?.phoneNumber ? String(action.payload.phoneNumber) : ''
@@ -174,121 +218,196 @@ export function HudMessageCard({
     minute: '2-digit',
   });
 
-  const provenanceBadge = message.provenance
-    ? message.provenance.blockedByStrictMode
-      ? 'Strict Gate Blocked'
-      : message.provenance.exactWeightsVerified
-        ? 'Verified Weights'
-        : 'Fallback Route'
-    : null;
+  const runtimeMode = getMessageRuntimeMode(message);
+  const badgeMeta = getRuntimeBadgeMeta(runtimeMode);
+  const badgeLabel = getMessageRuntimeBadgeLabel(message);
+  const badgeClass = message.isError
+    ? 'bg-error-container text-error border-error/40'
+    : message.source === 'permission-gate'
+      ? 'bg-surface-variant text-on-surface-secondary border-outline-strong'
+      : badgeMeta.badgeClass;
+
+  const isFallbackReply =
+    !isUser &&
+    !message.isError &&
+    Boolean(
+      message.provenance &&
+        !message.provenance.exactWeightsVerified &&
+        message.provenance.executedModelId &&
+        message.provenance.executedModelId !== 'none'
+    );
+
+  // Only show tok/s when realistic live neural timing was measured
+  const showRealisticTps =
+    Boolean(
+      message.metrics?.tokensPerSec &&
+        message.metrics.elapsedMs >= 250 &&
+        message.metrics.approxTokens >= 8 &&
+        message.metrics.tokensPerSec <= 250
+    ) && message.source !== 'offline-core';
 
   return (
     <article
-      className={`flex flex-col gap-2 py-4 border-b border-outline/60 last:border-b-0 ${
-        isUser ? 'items-end' : 'items-start'
-      }`}
+      className={`flex flex-col gap-1.5 py-2 transition-opacity duration-200 ${isUser ? 'items-end' : 'items-start'}`}
     >
-      {/* Message header metadata (monospace for data, >=11px) */}
-      <div className="flex flex-wrap items-center gap-2 text-xs text-on-surface-muted">
-        <span className={`font-semibold ${isUser ? 'text-on-surface-secondary' : 'text-primary'}`}>
-          {isUser ? userLabel : SYSTEM_NAME}
-        </span>
-        <span aria-hidden="true">·</span>
-        <time className="font-mono-tabular">{timeFormatted}</time>
-        {!isUser && message.source && (
-          <>
-            <span aria-hidden="true">·</span>
-            <span className="font-mono-tabular">{SOURCE_TEXT[message.source]}</span>
-          </>
-        )}
-        {!isUser && provenanceBadge && (
-          <>
-            <span aria-hidden="true">·</span>
+      {/* Muted metadata header with single semantic runtime badge */}
+      <div
+        className={`flex items-center justify-between gap-2 w-full max-w-[92%] sm:max-w-[82%] text-xs text-on-surface-muted ${
+          isUser ? 'justify-end' : ''
+        }`}
+      >
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+          <span className="font-medium text-on-surface-secondary">
+            {isUser ? userLabel : SYSTEM_NAME}
+          </span>
+          <span aria-hidden="true">·</span>
+          <time className="font-mono-tabular">{timeFormatted}</time>
+          {!isUser && (
             <span
-              className={`font-mono-tabular ${
-                message.provenance?.blockedByStrictMode
-                  ? 'text-error'
-                  : message.provenance?.exactWeightsVerified
-                    ? 'text-success'
-                    : 'text-warning'
-              }`}
+              className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[11px] font-medium leading-none ${badgeClass}`}
             >
-              {provenanceBadge}
+              {badgeLabel}
             </span>
-          </>
-        )}
-        {!isUser && message.metrics && (
-          <>
-            <span aria-hidden="true">·</span>
-            <span className="font-mono-tabular">
+          )}
+          {isFallbackReply && message.provenance?.executedModelId && (
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full border border-warning/40 bg-warning-container text-warning text-[11px] font-medium leading-none">
+              Fallback:{' '}
+              {message.provenance.executedModelId === 'shamia-offline-core'
+                ? 'Offline Core'
+                : message.provenance.executedModelId}
+            </span>
+          )}
+          {!isUser && message.metrics && message.metrics.elapsedMs > 0 && (
+            <span className="font-mono-tabular text-[11px] whitespace-nowrap">
               {message.metrics.elapsedMs}ms
-              {message.metrics.tokensPerSec ? ` · ${message.metrics.tokensPerSec} tok/s` : ''}
+              {showRealisticTps ? ` · ${message.metrics.tokensPerSec} tok/s` : ''}
             </span>
-          </>
-        )}
+          )}
+        </div>
+
         {!isUser && onSpeakMessage && (
           <button
             type="button"
             onClick={() => onSpeakMessage(message.text)}
             aria-label="Speak message aloud"
             title="Speak aloud"
-            className="inline-flex items-center justify-center min-h-[32px] min-w-[32px] rounded-lg text-on-surface-muted hover:text-primary hover:bg-surface-variant transition-colors"
+            className="inline-flex items-center justify-center min-h-[36px] min-w-[36px] rounded-lg text-on-surface-muted hover:text-primary hover:bg-surface-variant transition-colors shrink-0"
           >
             <Volume2 className="w-4 h-4" aria-hidden="true" />
           </button>
         )}
       </div>
 
-      {/* Main message surface (16px minimum body, >=1.5 line height) */}
+      {/* Main message bubble */}
       <div
-        className={`max-w-[94%] sm:max-w-[84%] rounded-2xl px-4 py-3 text-base leading-relaxed border ${
+        className={`max-w-[92%] sm:max-w-[82%] rounded-2xl px-4 py-3.5 text-[15px] leading-relaxed border ${
           message.isError
             ? 'bg-error-container border-error/40 text-on-surface'
             : isUser
-              ? 'bg-surface-elevated border-outline-strong text-on-surface'
-              : 'bg-surface border-outline text-on-surface'
+              ? 'bg-surface-variant border-outline-strong text-on-surface'
+              : 'bg-surface-elevated border-outline text-on-surface'
         }`}
       >
-        {message.isError && (
-          <div className="flex items-center gap-2 text-xs font-semibold text-error mb-2">
-            <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>Action failed</span>
+        {message.isError ? (
+          <div className="flex flex-col gap-3">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start gap-2 min-w-0">
+                <AlertTriangle className="w-4 h-4 text-error shrink-0 mt-0.5" aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-on-surface">
+                    {message.provenance?.blockedByStrictMode
+                      ? 'Exact model weights not connected'
+                      : 'Unable to complete response'}
+                  </p>
+                  <p className="text-xs text-on-surface-secondary mt-0.5 leading-snug">
+                    {message.provenance?.blockedByStrictMode
+                      ? 'Strict Mode prevented fallback routing. Turn Strict Mode off in Models or connect a provider.'
+                      : 'Check your connection or active model configuration below.'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-expanded={errorExpanded}
+                onClick={() => setErrorExpanded((v) => !v)}
+                className="min-h-[34px] px-2.5 rounded-lg bg-surface border border-outline text-[11px] font-medium text-on-surface-secondary hover:text-on-surface inline-flex items-center gap-1 shrink-0"
+              >
+                <span>{errorExpanded ? 'Hide' : 'Details'}</span>
+                {errorExpanded ? (
+                  <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+
+            {errorExpanded && (
+              <div className="p-3 rounded-xl bg-bg/80 border border-outline text-xs text-on-surface-secondary space-y-1 break-words">
+                {renderFormattedText(message.text, message.groundingLinks)}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              {message.retryPrompt && onRetryPrompt && (
+                <button
+                  type="button"
+                  onClick={() => onRetryPrompt(message.retryPrompt!)}
+                  className="min-h-[40px] px-3.5 rounded-xl bg-primary text-on-primary text-xs font-semibold hover:bg-primary-hover inline-flex items-center gap-1.5 transition-colors"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Retry</span>
+                </button>
+              )}
+              {onOpenModels && (
+                <button
+                  type="button"
+                  onClick={onOpenModels}
+                  className="min-h-[40px] px-3.5 rounded-xl bg-surface border border-outline-strong text-xs font-medium text-on-surface hover:border-primary inline-flex items-center gap-1.5 transition-colors"
+                >
+                  <Cpu className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+                  <span>Open Models Tab</span>
+                </button>
+              )}
+              {onSwitchOllama && (
+                <button
+                  type="button"
+                  onClick={onSwitchOllama}
+                  className="min-h-[40px] px-3.5 rounded-xl bg-surface border border-outline-strong text-xs font-medium text-on-surface hover:border-primary inline-flex items-center gap-1.5 transition-colors"
+                >
+                  <span>Switch to Ollama</span>
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-1 break-words">
+            {renderFormattedText(message.text, message.groundingLinks)}
           </div>
         )}
 
-        <div className="space-y-1 break-words">
-          {renderFormattedText(message.text, message.groundingLinks)}
-        </div>
-
-        {/* Retry affordance on error messages */}
-        {message.isError && message.retryPrompt && onRetryPrompt && (
-          <button
-            type="button"
-            onClick={() => onRetryPrompt(message.retryPrompt!)}
-            className="mt-3 min-h-[44px] px-4 rounded-lg bg-surface-elevated border border-outline-strong text-xs font-semibold text-on-surface hover:border-primary inline-flex items-center gap-2 transition-colors"
-          >
-            <RotateCcw className="w-4 h-4" aria-hidden="true" />
-            <span>Retry</span>
-          </button>
-        )}
-
-        {/* Collapsed Hermes-style Agent Plan & Trace */}
+        {/* Collapsed Agent Plan & Trace */}
         {message.agentTrace && (
           <div className="mt-3 pt-3 border-t border-outline">
             <button
               type="button"
               aria-expanded={traceOpen}
               onClick={() => setTraceOpen((v) => !v)}
-              className="min-h-[36px] w-full flex items-center justify-between gap-2 text-xs font-medium text-on-surface-secondary hover:text-primary transition-colors"
+              className="min-h-[40px] w-full flex items-center justify-between gap-2 text-xs font-medium text-on-surface-secondary hover:text-primary transition-colors"
             >
-              <span className="inline-flex items-center gap-1.5">
+              <span className="inline-flex flex-wrap items-center gap-1.5 min-w-0">
                 <ListChecks className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
                 <span>
                   {traceOpen ? 'Hide plan' : 'Show plan'} ·{' '}
                   <span className="font-mono-tabular">
                     {message.agentTrace.toolCallCount}/{message.agentTrace.maxToolCalls} tool calls
+                    {message.agentTrace.parallelBatches && message.agentTrace.parallelBatches > 0
+                      ? ` · ${message.agentTrace.parallelBatches} parallel`
+                      : ''}
                     {message.agentTrace.retries > 0
                       ? ` · ${message.agentTrace.retries} retry`
+                      : ''}
+                    {typeof message.agentTrace.totalDurationMs === 'number'
+                      ? ` · ${message.agentTrace.totalDurationMs}ms`
                       : ''}
                   </span>
                 </span>
@@ -301,19 +420,46 @@ export function HudMessageCard({
             </button>
 
             {traceOpen && (
-              <div className="mt-2 p-3 rounded-lg bg-bg border border-outline flex flex-col gap-2 text-xs">
+              <div className="mt-2 p-3 rounded-xl bg-bg border border-outline flex flex-col gap-2 text-xs">
                 <p className="text-on-surface-secondary">
                   <strong className="text-on-surface">Plan:</strong> {message.agentTrace.plan}
                 </p>
-                <ol className="flex flex-col gap-2 pt-2 border-t border-outline/60">
+                {(message.agentTrace.matchedSkillName ||
+                  message.agentTrace.crystallizedSkillName ||
+                  (message.agentTrace.deduplicatedCalls ?? 0) > 0) && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {message.agentTrace.matchedSkillName && (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-primary-container border border-primary/40 text-primary text-[11px] font-medium">
+                        Skill: {message.agentTrace.matchedSkillName}
+                      </span>
+                    )}
+                    {message.agentTrace.crystallizedSkillName && (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-success/10 border border-success/40 text-success text-[11px] font-medium">
+                        Learned: {message.agentTrace.crystallizedSkillName}
+                      </span>
+                    )}
+                    {(message.agentTrace.deduplicatedCalls ?? 0) > 0 && (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-surface-variant border border-outline text-on-surface-secondary text-[11px]">
+                        Deduped: {message.agentTrace.deduplicatedCalls}
+                      </span>
+                    )}
+                  </div>
+                )}
+                <ol className="flex flex-col gap-2 pt-2 border-t border-outline">
                   {message.agentTrace.steps.map((s) => (
                     <li key={s.step} className="flex flex-col gap-0.5">
                       <div className="flex flex-wrap items-center gap-2 font-mono-tabular">
-                        <span className="text-primary font-semibold">
+                        <span
+                          className={
+                            s.phase === 'skill' || s.phase === 'crystallize'
+                              ? 'text-primary font-semibold'
+                              : 'text-on-surface font-semibold'
+                          }
+                        >
                           {s.step}. {s.phase}
                         </span>
                         {s.toolName && (
-                          <span className="text-secondary">{s.toolName}</span>
+                          <span className="text-primary">{s.toolName}</span>
                         )}
                         {s.status && (
                           <span
@@ -389,14 +535,14 @@ export function HudMessageCard({
                 const num = link.index ?? i + 1;
                 return (
                   <li key={`${link.uri}-${i}`} className="flex items-start gap-2">
-                    <span className="font-mono-tabular text-primary font-semibold shrink-0">
+                    <span className="font-mono-tabular text-on-surface-muted font-semibold shrink-0">
                       [{num}]
                     </span>
                     <a
                       href={link.uri}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-primary-hover hover:underline min-w-0"
+                      className="inline-flex items-center gap-1 text-primary hover:underline min-w-0"
                     >
                       <span className="truncate">{link.title}</span>
                       <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -441,7 +587,7 @@ export function HudMessageCard({
                       value={phoneInput}
                       onChange={(e) => setPhoneInput(e.target.value)}
                       placeholder="Confirm phone digits (e.g. +15550199)"
-                      className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-bg border border-outline-strong text-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary"
+                      className="w-full min-h-[48px] px-3 py-2 rounded-xl bg-bg border border-outline text-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary"
                     />
                   </label>
                 )}
@@ -452,7 +598,7 @@ export function HudMessageCard({
                     onClick={() =>
                       onResolveAction(message.id, action, 'authorize-once', phoneInput)
                     }
-                    className="min-h-[44px] px-4 py-2 rounded-lg bg-primary text-on-primary text-xs font-semibold hover:bg-primary-hover transition-colors whitespace-nowrap"
+                    className="min-h-[48px] px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-semibold hover:bg-primary-hover transition-colors whitespace-nowrap"
                   >
                     Authorize Once
                   </button>
@@ -461,14 +607,14 @@ export function HudMessageCard({
                     onClick={() =>
                       onResolveAction(message.id, action, 'always-allow', phoneInput)
                     }
-                    className="min-h-[44px] px-4 py-2 rounded-lg bg-surface-elevated border border-outline-strong text-on-surface text-xs font-medium hover:border-primary transition-colors whitespace-nowrap"
+                    className="min-h-[48px] px-4 py-2 rounded-xl bg-surface border border-outline text-on-surface text-xs font-medium hover:border-primary transition-colors whitespace-nowrap"
                   >
                     Always Allow
                   </button>
                   <button
                     type="button"
                     onClick={() => onResolveAction(message.id, action, 'deny')}
-                    className="min-h-[44px] px-4 py-2 rounded-lg bg-error-container border border-error/40 text-error text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap"
+                    className="min-h-[48px] px-4 py-2 rounded-xl bg-error-container border border-error/40 text-error text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap"
                   >
                     Deny
                   </button>
@@ -487,7 +633,7 @@ export function HudMessageCard({
                     href={String(action.payload.url)}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-primary-hover hover:underline min-h-[36px]"
+                    className="inline-flex items-center gap-1 text-primary hover:underline min-h-[40px]"
                   >
                     <span>Open {String(action.payload.appName || 'App')}</span>
                     <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
@@ -496,7 +642,7 @@ export function HudMessageCard({
                 {action.type === 'dial_contact' && action.payload.phoneNumber && (
                   <a
                     href={`tel:${String(action.payload.phoneNumber)}`}
-                    className="inline-flex items-center gap-1 text-primary-hover hover:underline min-h-[36px]"
+                    className="inline-flex items-center gap-1 text-primary hover:underline min-h-[40px]"
                   >
                     <span>Dial {String(action.payload.phoneNumber)}</span>
                     <Phone className="w-3.5 h-3.5" aria-hidden="true" />
